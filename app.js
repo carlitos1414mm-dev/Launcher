@@ -2,7 +2,7 @@
    Kids Game Launcher — app.js
    Lógica completa del launcher:
    - IndexedDB GameLauncherDB: stores "games" y "files"
-   - Anillo 3D (Cover Flow) con seno / arco / escala / rotateY
+   - Abanico (fan) estilo GameDeck: separacion 62% del ancho, giro Z, pivote abajo
    - Controles: teclado, rueda de ratón, clic, swipe táctil
    - Sonidos sintetizados con Web Audio API (sin mp3 externos)
    - Modo Papá: hold 2.5s + suma sencilla
@@ -190,27 +190,34 @@
       label.textContent = g.title;
       card.appendChild(label);
 
-      // --- Geometría del anillo: ARCO MARCADO como en el dibujo ---
-      // Centro alto y grande, laterales cada vez mas abajo, mas chicos y mas girados.
-      // Forma un arco en forma de colina: centro arriba, lados bajando.
-      // y = caida lineal + caida cuadratica (1-cos) para que el arco se note de verdad.
-      const vw = window.innerWidth || 900;
-      const isPhone = vw < 480;
-      const isTablet = vw < 900;
-      const radius = isPhone ? 132 : isTablet ? 238 : 315;
-      const yStep = isPhone ? 34 : isTablet ? 42 : 46;
-      const yArc = isPhone ? 78 : isTablet ? 108 : 125;
-      const angle = offset * 0.46;
-      const x = Math.sin(angle) * radius;
-      const y = Math.abs(offset) * yStep + (1 - Math.cos(angle)) * yArc + Math.abs(offset) * Math.abs(offset) * (isPhone ? 10 : 16);
-      const scale = offset === 0 ? 1 : Math.max(0.38, 1 - Math.abs(offset) * 0.20);
-      const rotateY = -offset * 26;
-      const opacity = Math.abs(offset) > 3 ? 0 : 1 - Math.abs(offset) * 0.14;
+      // --- Geometria ABANICO estilo GameDeck (guia del usuario) ---
+      // Antes: x = sin*radio = solo 58px en telefono -> la central tapaba el 66% de la vecina.
+      // Ahora: separacion = 62% del ancho de la tarjeta, asi cada vecina muestra ~2/3 de su portada
+      // y solo se empalma el borde. Giro Z (abanico) con pivote abajo, no rotateY que aplasta.
+      // Tamano dinamico: la tarjeta nunca supera el alto real del viewport (arregla el giro horizontal).
+      const vp = $('ringViewport');
+      const availH = (vp && vp.clientHeight) || Math.round(window.innerHeight * 0.45);
+      const availW = (vp && vp.clientWidth) || window.innerWidth;
+      let cardH = Math.min(338, Math.max(138, availH - 14));
+      let cardW = cardH * 0.704; // proporcion 238x338
+      const maxW = availW * 0.58; // en telefono la central no ocupa mas del 58% del ancho
+      if (cardW > maxW) { cardW = maxW; cardH = cardW / 0.704; }
+      card.style.width = Math.round(cardW) + 'px';
+      card.style.height = Math.round(cardH) + 'px';
+      card.style.marginLeft = (-cardW / 2) + 'px';
+      card.style.marginTop = (-cardH / 2) + 'px';
+      const spacing = cardW * 0.62; // separacion entre centros: empalme de solo ~38% del borde
+      const x = offset * spacing;
+      const y = Math.abs(offset) * 12 + Math.abs(offset) * Math.abs(offset) * 4;
+      const rotZ = offset * 16; // abanico: izquierda inclina a la izquierda, derecha a la derecha
+      const scale = offset === 0 ? 1 : Math.max(0.82, 1 - Math.abs(offset) * 0.06);
+      const opacity = Math.abs(offset) > 3 ? 0 : 1 - Math.abs(offset) * 0.08;
 
-      card.style.transform = `translateX(${x}px) translateY(${y}px) scale(${scale}) rotateY(${rotateY}deg)`;
+      card.style.transform = `translateX(${x}px) translateY(${y}px) rotate(${rotZ}deg) scale(${scale})`;
       card.style.zIndex = String(100 - Math.abs(offset));
       card.style.opacity = String(opacity);
-      card.style.pointerEvents = Math.abs(offset) > 3 ? 'none' : 'auto';
+      card.style.pointerEvents = Math.abs(offset) > 2 ? 'none' : 'auto';
+      if (Math.abs(offset) === 3) { card.style.opacity = '0.35'; }
 
       card.addEventListener('click', () => {
         if (Date.now() - lastSwipeAt < 350) return; // fue un swipe, no un toque
@@ -580,7 +587,8 @@
     }, { passive: true });
     // Rueda solo en viewport (mouse / DeX) - se mantiene abajo.
     // Re-render al rotar o cambiar de tamano (telefono <-> tablet, vertical <-> horizontal)
-    window.addEventListener('resize', () => { render(); });
+    let resizeT = null;
+    window.addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(render, 80); });
     window.addEventListener('orientationchange', () => { setTimeout(render, 150); });
 
     // Flujo Papá -> Administrar
