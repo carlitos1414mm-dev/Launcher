@@ -1,0 +1,648 @@
+/* ==================================================================
+   Kids Game Launcher — app.js
+   Lógica completa del launcher:
+   - IndexedDB GameLauncherDB: stores "games" y "files"
+   - Anillo 3D (Cover Flow) con seno / arco / escala / rotateY
+   - Controles: teclado, rueda de ratón, clic, swipe táctil
+   - Sonidos sintetizados con Web Audio API (sin mp3 externos)
+   - Modo Papá: hold 2.5s + suma sencilla
+   - Carga de juegos: HTML único, carpeta (webkitdirectory), ZIP (JSZip)
+   - Reproductor a pantalla completa con iframe -> ./play/{id}/index.html
+   Solo rutas relativas (./). Sin dependencias pesadas salvo JSZip.
+   ================================================================== */
+
+(() => {
+  'use strict';
+
+  /* ---------- Constantes ---------- */
+  const DB_NAME = 'GameLauncherDB';
+  const DB_VERSION = 1;
+  const HOLD_MS = 2500;
+  const MUTE_KEY = 'kgl_muted';
+
+  /* ---------- Estado ---------- */
+  let db = null;
+  let games = [];           // [{id,title,coverBlob,createdAt}]
+  let selectedIndex = 0;
+  let isMuted = localStorage.getItem(MUTE_KEY) === '1';
+  let audioCtx = null;
+  let activeTab = 'single';
+  let mathAnswerExpected = 0;
+  let coverObjectUrls = new Map(); // gameId -> objectURL (para revocar y no fugar memoria)
+  let wheelCooldown = false;
+  let touchStartX = null;
+  let touchStartY = null;
+  let holdTimer = null;
+  let holdStart = 0;
+  let holdRaf = null;
+
+  const $ = (id) => document.getElementById(id);
+
+  /* ---------- Utilidades ---------- */
+  function toast(msg, ms = 2800) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(el._t);
+    el._t = setTimeout(() => { el.hidden = true; }, ms);
+  }
+  function uid() {
+    return 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+  }
+  function escapeHtml(s) {
+    return String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+  function formatDate(ts) {
+    try { return new Date(ts).toLocaleDateString('es-MX', { day: 'numeric', month: 'short', year: 'numeric' }); }
+    catch (e) { return ''; }
+  }
+
+  /* ---------- Sonidos sintetizados (Web Audio API) ---------- */
+  function ensureAudio() {
+    if (!audioCtx) {
+      try { audioCtx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { audioCtx = null; }
+    }
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+    return audioCtx;
+  }
+  function tone(freq, t0, dur, type = 'sine', vol = 0.12, slideTo = null) {
+    if (isMuted) return;
+    const ctx = ensureAudio(); if (!ctx) return;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type; osc.frequency.setValueAtTime(freq, ctx.currentTime + t0);
+    if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, ctx.currentTime + t0 + dur);
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime + t0);
+    gain.gain.exponentialRampToValueAtTime(vol, ctx.currentTime + t0 + 0.015);
+    gain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + t0 + dur);
+    osc.connect(gain); gain.connect(ctx.destination);
+    osc.start(ctx.currentTime + t0); osc.stop(ctx.currentTime + t0 + dur + 0.02);
+  }
+  function playBlip() { tone(520, 0, 0.09, 'sine', 0.10, 780); }
+  function playMenu() { tone(440, 0, 0.08, 'triangle', 0.09); tone(660, 0.07, 0.10, 'triangle', 0.09); }
+  function playStart() { tone(523, 0, 0.14, 'triangle', 0.12); tone(659, 0.10, 0.14, 'triangle', 0.12); tone(784, 0.20, 0.22, 'triangle', 0.13); }
+
+  /* ---------- IndexedDB ---------- */
+  function openDB() {
+    return new Promise((resolve, reject) => {
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const d = req.result;
+        if (!d.objectStoreNames.contains('games')) d.createObjectStore('games', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'key' });
+      };
+      req.onsuccess = () => { db = req.result; resolve(db); };
+      req.onerror = () => reject(req.error);
+    });
+  }
+  function idbGetAll(storeName) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([storeName], 'readonly');
+      const req = tx.objectStore(storeName).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+  function idbPut(storeName, value) {
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction([storeName], 'readwrite');
+      tx.objectStore(storeName).put(value);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async function loadGames() {
+    const all = await idbGetAll('games');
+    games = all.sort((a, b) => (a.createdAt || 0) - (b.createdAt || 0));
+    if (selectedIndex >= games.length) selectedIndex = Math.max(0, games.length - 1);
+  }
+
+  /* Portada como objectURL (con caché y revocación) */
+  function coverUrlFor(game) {
+    if (!game.coverBlob) return null;
+    if (coverObjectUrls.has(game.id)) return coverObjectUrls.get(game.id);
+    const url = URL.createObjectURL(game.coverBlob);
+    coverObjectUrls.set(game.id, url);
+    return url;
+  }
+  function revokeCoverUrl(gameId) {
+    const u = coverObjectUrls.get(gameId);
+    if (u) { URL.revokeObjectURL(u); coverObjectUrls.delete(gameId); }
+  }
+
+  /* ---------- Render: Anillo 3D ---------- */
+  function render() {
+    const hasGames = games.length > 0;
+    $('emptyState').hidden = hasGames;
+    $('ringViewport').style.visibility = hasGames ? 'visible' : 'hidden';
+    $('playBtn').style.display = hasGames ? '' : 'none';
+    $('gameSubtitle').style.display = hasGames ? '' : 'none';
+    document.querySelector('.hint').style.display = hasGames ? '' : 'none';
+
+    if (!hasGames) {
+      $('gameTitle').textContent = '¡Hola, jugador!';
+      $('bgBlur').style.backgroundImage = '';
+      return;
+    }
+
+    const game = games[selectedIndex];
+    $('gameTitle').textContent = game.title;
+    // Re-disparar animación del título
+    $('gameTitle').style.animation = 'none';
+    void $('gameTitle').offsetWidth;
+    $('gameTitle').style.animation = '';
+
+    // Fondo difuminado con la portada seleccionada
+    const bgUrl = coverUrlFor(game);
+    $('bgBlur').style.backgroundImage = bgUrl ? `url("${bgUrl}")` : '';
+
+    const ring = $('ring');
+    ring.innerHTML = '';
+
+    games.forEach((g, i) => {
+      // Offset circular: el anillo da la vuelta ( -2,-1,0,1,2 ... )
+      let offset = i - selectedIndex;
+      // Normalizar a rango corto cuando hay muchos juegos (efecto anillo)
+      const n = games.length;
+      if (offset > n / 2) offset -= n;
+      if (offset < -n / 2) offset += n;
+
+      const card = document.createElement('div');
+      card.className = 'game-card' + (offset === 0 ? ' center' : ' dim');
+      card.setAttribute('role', 'option');
+      card.setAttribute('aria-selected', offset === 0 ? 'true' : 'false');
+      card.tabIndex = 0;
+
+      const img = document.createElement('img');
+      img.alt = g.title;
+      const cu = coverUrlFor(g);
+      if (cu) img.src = cu;
+      else { img.style.background = 'linear-gradient(135deg,#7c4dff,#00e5ff)'; }
+      card.appendChild(img);
+
+      const label = document.createElement('div');
+      label.className = 'card-label';
+      label.textContent = g.title;
+      card.appendChild(label);
+
+      // --- Geometría del anillo ---
+      // translateX con seno, translateY con arco hacia abajo, escala y rotateY
+      const angle = offset * 0.42;                    // separación angular
+      const x = Math.sin(angle) * 385;                // radio horizontal
+      const y = Math.abs(offset) * 26 + (1 - Math.cos(angle)) * 95; // arco descendente
+      const scale = Math.max(0.52, 1 - Math.abs(offset) * 0.15);
+      const rotateY = -offset * 20;
+      const opacity = Math.abs(offset) > 4 ? 0 : 1 - Math.abs(offset) * 0.13;
+
+      card.style.transform = `translateX(${x}px) translateY(${y}px) scale(${scale}) rotateY(${rotateY}deg)`;
+      card.style.zIndex = String(100 - Math.abs(offset));
+      card.style.opacity = String(opacity);
+      card.style.pointerEvents = Math.abs(offset) > 4 ? 'none' : 'auto';
+
+      card.addEventListener('click', () => {
+        if (offset === 0) { playSelected(); return; }
+        selectGame(i);
+      });
+      card.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (offset === 0) playSelected(); else selectGame(i); }
+      });
+      ring.appendChild(card);
+    });
+  }
+
+  function selectGame(index, withSound = true) {
+    if (!games.length) return;
+    selectedIndex = ((index % games.length) + games.length) % games.length;
+    if (withSound) playBlip();
+    render();
+  }
+  function move(delta) { selectGame(selectedIndex + delta); }
+
+  /* ---------- Reproductor ---------- */
+  function playSelected() {
+    if (!games.length) return;
+    const game = games[selectedIndex];
+    playStart();
+    $('playerTitle').textContent = game.title;
+    $('player').hidden = false;
+    document.body.style.overflow = 'hidden';
+    // Ruta virtual que el Service Worker resuelve desde IndexedDB
+    $('gameFrame').src = './play/' + encodeURIComponent(game.id) + '/index.html';
+    $('exitBtn').focus();
+  }
+  function closePlayer() {
+    $('player').hidden = true;
+    $('gameFrame').src = 'about:blank';
+    document.body.style.overflow = '';
+    playMenu();
+  }
+
+  /* ---------- Modales genéricos ---------- */
+  function openModal(id) { $(id).hidden = false; }
+  function closeModal(id) { $(id).hidden = true; }
+
+  /* ---------- Modo Papá: hold 2.5s + suma ---------- */
+  function newMathChallenge() {
+    const a = 2 + Math.floor(Math.random() * 7); // 2..8
+    const b = 2 + Math.floor(Math.random() * 7);
+    mathAnswerExpected = a + b;
+    $('mathQuestion').textContent = `${a} + ${b} = ?`;
+    $('mathAnswer').value = '';
+    $('mathError').hidden = true;
+  }
+  function unlockAdmin() {
+    closeModal('parentGateModal');
+    playMenu();
+    renderAdminList();
+    openModal('adminModal');
+  }
+  function startHold(e) {
+    e.preventDefault();
+    ensureAudio();
+    holdStart = performance.now();
+    $('holdStatus').textContent = 'Sigue presionando…';
+    cancelAnimationFrame(holdRaf);
+    const tick = () => {
+      const p = Math.min(100, ((performance.now() - holdStart) / HOLD_MS) * 100);
+      $('holdProgress').style.width = p + '%';
+      if (p >= 100) { stopHold(); unlockAdmin(); return; }
+      holdRaf = requestAnimationFrame(tick);
+    };
+    holdRaf = requestAnimationFrame(tick);
+  }
+  function stopHold() {
+    cancelAnimationFrame(holdRaf);
+    $('holdProgress').style.width = '0%';
+    $('holdStatus').textContent = 'Mantén presionado hasta que la barra se llene.';
+  }
+
+  /* ---------- Administrar ---------- */
+  async function renderAdminList() {
+    const list = $('gamesList');
+    list.innerHTML = '';
+    $('adminEmpty').hidden = games.length > 0;
+    games.forEach((g) => {
+      const row = document.createElement('div');
+      row.className = 'game-row';
+      const img = document.createElement('img');
+      img.alt = g.title;
+      const cu = coverUrlFor(g);
+      if (cu) img.src = cu;
+      const info = document.createElement('div');
+      info.className = 'game-row-info';
+      const b = document.createElement('b'); b.textContent = g.title;
+      const s = document.createElement('span'); s.textContent = 'Agregado: ' + formatDate(g.createdAt);
+      info.append(b, s);
+      const del = document.createElement('button');
+      del.className = 'btn-danger'; del.textContent = '🗑 Eliminar';
+      del.addEventListener('click', () => deleteGame(g));
+      row.append(img, info, del);
+      list.appendChild(row);
+    });
+    // Estimación de almacenamiento
+    try {
+      if (navigator.storage && navigator.storage.estimate) {
+        const est = await navigator.storage.estimate();
+        const usedMB = ((est.usage || 0) / 1048576).toFixed(1);
+        const quotaMB = est.quota ? (est.quota / 1048576).toFixed(0) : '?';
+        $('storageNote').textContent = `Almacenamiento usado: ${usedMB} MB de ~${quotaMB} MB.`;
+      }
+    } catch (e) { /* no crítico */ }
+  }
+
+  async function deleteGame(game) {
+    if (!confirm(`¿Eliminar "${game.title}" de la tablet?`)) return;
+    // Borrar metadato
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(['games'], 'readwrite');
+      tx.objectStore('games').delete(game.id);
+      tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error);
+    });
+    // Borrar todos los archivos con prefijo gameId/
+    const allFiles = await idbGetAll('files');
+    const toDelete = allFiles.filter((f) => f.key === game.id || f.key.startsWith(game.id + '/')).map((f) => f.key);
+    for (const key of toDelete) {
+      await new Promise((resolve) => {
+        const tx = db.transaction(['files'], 'readwrite');
+        tx.objectStore('files').delete(key);
+        tx.oncomplete = () => resolve(); tx.onerror = () => resolve();
+      });
+    }
+    revokeCoverUrl(game.id);
+    await loadGames();
+    render(); renderAdminList();
+    toast('🗑 Juego eliminado');
+  }
+
+  /* ---------- Normalización de rutas (carpeta / ZIP) ---------- */
+  function cleanPath(raw) {
+    let p = String(raw).replace(/\\/g, '/');
+    p = p.replace(/^\/+/, '').replace(/^\.\/+/, '');
+    // Quitar segmentos vacíos y "." intermedios
+    p = p.split('/').filter((seg) => seg !== '' && seg !== '.').join('/');
+    return p;
+  }
+  function isSystemFile(path) {
+    const lower = path.toLowerCase();
+    return lower.startsWith('__macosx/') || lower.includes('/__macosx/') ||
+      lower.endsWith('.ds_store') || lower.split('/').some((s) => s.startsWith('._'));
+  }
+  // Si todos los archivos comparten una única carpeta raíz y no hay index.html
+  // en la raíz, se quita esa carpeta raíz (mi-juego/js/app.js -> js/app.js).
+  function normalizeFiles(files) {
+    const cleaned = [];
+    for (const f of files) {
+      const p = cleanPath(f.path);
+      if (!p || isSystemFile(p)) continue;
+      // Ignorar entradas de directorio (terminan en /)
+      if (p.endsWith('/')) continue;
+      cleaned.push({ path: p, blob: f.blob });
+    }
+    if (!cleaned.length) return cleaned;
+    const hasRootIndex = cleaned.some((f) => f.path.toLowerCase() === 'index.html');
+    if (!hasRootIndex) {
+      const firstSegments = cleaned.map((f) => f.path.split('/')[0]);
+      const allShareRoot = firstSegments.every((s) => s === firstSegments[0]) &&
+        cleaned.some((f) => f.path.includes('/'));
+      if (allShareRoot) {
+        const root = firstSegments[0] + '/';
+        return cleaned.map((f) => ({ path: f.path.slice(root.length), blob: f.blob })).filter((f) => f.path);
+      }
+    }
+    return cleaned;
+  }
+  function findIndex(files) {
+    return files.find((f) => f.path.toLowerCase() === 'index.html');
+  }
+
+  /* Portada por defecto generada con canvas (si no hay imagen) */
+  async function defaultCoverBlob(title) {
+    const canvas = document.createElement('canvas');
+    canvas.width = 480; canvas.height = 640;
+    const ctx = canvas.getContext('2d');
+    const grad = ctx.createLinearGradient(0, 0, 0, 640);
+    grad.addColorStop(0, '#7c4dff'); grad.addColorStop(1, '#00e5ff');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, 480, 640);
+    ctx.fillStyle = 'rgba(255,255,255,.95)';
+    ctx.font = '900 120px system-ui, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.fillText('🎮', 240, 210);
+    ctx.font = '900 44px system-ui, sans-serif';
+    // Ajuste simple de texto en varias líneas
+    const words = String(title || 'Juego').split(' ');
+    const lines = []; let line = '';
+    for (const w of words) {
+      const test = line ? line + ' ' + w : w;
+      if (ctx.measureText(test).width > 400 && line) { lines.push(line); line = w; }
+      else line = test;
+    }
+    if (line) lines.push(line);
+    lines.slice(0, 3).forEach((l, i) => ctx.fillText(l, 240, 360 + i * 56));
+    return new Promise((resolve) => canvas.toBlob((b) => resolve(b), 'image/png'));
+  }
+
+  async function saveGameToDB(id, title, coverBlob, files) {
+    await idbPut('games', { id, title, coverBlob, createdAt: Date.now() });
+    for (let i = 0; i < files.length; i++) {
+      const key = id + '/' + files[i].path;
+      await idbPut('files', { key, gameId: id, path: files[i].path, blob: files[i].blob });
+      $('addProgress').style.width = Math.round(((i + 1) / files.length) * 100) + '%';
+    }
+  }
+
+  /* ---------- Agregar juego: 3 formatos ---------- */
+  function setTab(tab) {
+    activeTab = tab;
+    document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+    document.querySelectorAll('.tab-panel').forEach((p) => { p.hidden = p.id !== 'panel-' + tab; });
+    $('addError').hidden = true;
+  }
+
+  async function collectFilesForSave() {
+    if (activeTab === 'single') {
+      const f = $('singleFileInput').files[0];
+      if (!f) throw new Error('Elige un archivo .html.');
+      return [{ path: 'index.html', blob: f }];
+    }
+    if (activeTab === 'folder') {
+      const list = Array.from($('folderInput').files || []);
+      if (!list.length) throw new Error('Elige una carpeta con index.html.');
+      // webkitRelativePath = "mi-juego/js/app.js" -> normalizeFiles quita la raíz
+      return list.map((f) => ({ path: f.webkitRelativePath || f.name, blob: f }));
+    }
+    // zip
+    const zf = $('zipInput').files[0];
+    if (!zf) throw new Error('Elige un archivo .zip.');
+    if (typeof JSZip === 'undefined') throw new Error('JSZip no está cargado. Conéctate a internet una vez para cachearlo y reintenta.');
+    const zip = await JSZip.loadAsync(zf);
+    const out = [];
+    const entries = Object.values(zip.files);
+    for (const entry of entries) {
+      if (entry.dir) continue;
+      const blob = await entry.async('blob');
+      out.push({ path: entry.name, blob });
+    }
+    if (!out.length) throw new Error('El ZIP está vacío.');
+    return out;
+  }
+
+  async function saveGame() {
+    const title = $('gameTitleInput').value.trim();
+    $('addError').hidden = true;
+    $('addStatus').textContent = '';
+    if (!title) { $('addError').textContent = 'Escribe el nombre del juego.'; $('addError').hidden = false; $('gameTitleInput').focus(); return; }
+    const btn = $('saveGameBtn');
+    btn.disabled = true;
+    try {
+      $('addStatus').textContent = 'Leyendo archivos…';
+      let files = await collectFilesForSave();
+      files = normalizeFiles(files);
+      if (!files.length) throw new Error('No se encontraron archivos válidos.');
+      if (!findIndex(files)) throw new Error('No se encontró index.html. Revisa que el juego tenga un index.html en su raíz o dentro de una sola carpeta.');
+
+      // Portada: la elegida por papá, o una imagen dentro del juego, o generada.
+      let coverBlob = $('coverInput').files[0] || null;
+      if (!coverBlob) {
+        const candidate = files.find((f) => /^(cover|portada|thumbnail)\.(png|jpg|jpeg|webp)$/i.test(f.path)) ||
+          files.find((f) => /\.(png|jpg|jpeg|webp)$/i.test(f.path) && f.path.split('/').length <= 2);
+        if (candidate) coverBlob = candidate.blob;
+      }
+      if (!coverBlob) coverBlob = await defaultCoverBlob(title);
+
+      $('addStatus').textContent = `Guardando ${files.length} archivo(s) en la tablet…`;
+      $('addProgress').style.width = '2%';
+      const id = uid();
+      await saveGameToDB(id, title, coverBlob, files);
+
+      await loadGames();
+      selectedIndex = games.findIndex((g) => g.id === id);
+      render(); renderAdminList();
+      closeModal('addModal');
+      resetAddForm();
+      toast('✅ ¡Juego guardado! Ya funciona sin internet.');
+    } catch (e) {
+      $('addError').textContent = e.message || 'Error al guardar el juego.';
+      $('addError').hidden = false;
+    } finally {
+      btn.disabled = false;
+      $('addStatus').textContent = '';
+      $('addProgress').style.width = '0%';
+    }
+  }
+
+  function resetAddForm() {
+    $('gameTitleInput').value = '';
+    $('coverInput').value = ''; $('singleFileInput').value = '';
+    $('folderInput').value = ''; $('zipInput').value = '';
+    $('coverPreview').hidden = true; $('coverPreview').src = '';
+    $('addProgress').style.width = '0%';
+    setTab('single');
+  }
+
+  /* ---------- Eventos ---------- */
+  function bindEvents() {
+    // Botones principales
+    $('playBtn').addEventListener('click', () => { ensureAudio(); playSelected(); });
+    $('prevBtn').addEventListener('click', () => move(-1));
+    $('nextBtn').addEventListener('click', () => move(1));
+    $('exitBtn').addEventListener('click', closePlayer);
+
+    // Mute
+    const updateMuteIcon = () => { $('muteBtn').textContent = isMuted ? '🔇' : '🔊'; };
+    updateMuteIcon();
+    $('muteBtn').addEventListener('click', () => {
+      isMuted = !isMuted;
+      localStorage.setItem(MUTE_KEY, isMuted ? '1' : '0');
+      updateMuteIcon();
+      if (!isMuted) playMenu();
+    });
+
+    // Teclado global
+    document.addEventListener('keydown', (e) => {
+      const playerOpen = !$('player').hidden;
+      if (playerOpen) {
+        if (e.key === 'Escape') { e.preventDefault(); closePlayer(); }
+        return; // dentro del juego, no robar flechas / espacio al juego
+      }
+      // Si hay un modal abierto, Escape lo cierra
+      const openModalEl = document.querySelector('.modal:not([hidden])');
+      if (e.key === 'Escape' && openModalEl) { closeModal(openModalEl.id); return; }
+      // No interferir mientras se escribe en inputs
+      const tag = (e.target.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea') return;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); move(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); move(1); }
+      else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); playSelected(); }
+    });
+
+    // Rueda del ratón (DeX / mouse) — con throttle para no girar de más
+    $('ringViewport').addEventListener('wheel', (e) => {
+      e.preventDefault();
+      if (wheelCooldown) return;
+      wheelCooldown = true;
+      setTimeout(() => { wheelCooldown = false; }, 180);
+      move(e.deltaY > 0 ? 1 : -1);
+    }, { passive: false });
+
+    // Swipe táctil
+    const viewport = $('ringViewport');
+    viewport.addEventListener('touchstart', (e) => {
+      const t = e.changedTouches[0];
+      touchStartX = t.clientX; touchStartY = t.clientY;
+    }, { passive: true });
+    viewport.addEventListener('touchend', (e) => {
+      if (touchStartX === null) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStartX;
+      const dy = t.clientY - touchStartY;
+      touchStartX = null; touchStartY = null;
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1);
+    }, { passive: true });
+
+    // Flujo Papá -> Administrar
+    $('adminBtn').addEventListener('click', () => { newMathChallenge(); openModal('parentGateModal'); });
+    $('addFirstBtn').addEventListener('click', () => { newMathChallenge(); openModal('parentGateModal'); });
+    $('openAddBtn').addEventListener('click', () => { closeModal('adminModal'); resetAddForm(); openModal('addModal'); });
+
+    // Cerrar modales
+    document.querySelectorAll('[data-close]').forEach((b) => {
+      b.addEventListener('click', () => closeModal(b.dataset.close));
+    });
+    document.querySelectorAll('.modal').forEach((m) => {
+      m.addEventListener('click', (e) => { if (e.target === m) closeModal(m.id); });
+    });
+
+    // Hold 2.5s
+    const holdBtn = $('holdBtn');
+    holdBtn.addEventListener('pointerdown', startHold);
+    holdBtn.addEventListener('pointerup', stopHold);
+    holdBtn.addEventListener('pointerleave', stopHold);
+    holdBtn.addEventListener('pointercancel', stopHold);
+    holdBtn.addEventListener('contextmenu', (e) => e.preventDefault());
+
+    // Suma
+    $('mathCheckBtn').addEventListener('click', () => {
+      const v = parseInt($('mathAnswer').value, 10);
+      if (v === mathAnswerExpected) unlockAdmin();
+      else { $('mathError').hidden = false; $('mathAnswer').value = ''; $('mathAnswer').focus(); }
+    });
+    $('mathAnswer').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('mathCheckBtn').click(); });
+
+    // Tabs agregar
+    document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => { setTab(b.dataset.tab); playMenu(); }));
+
+    // Vista previa de portada
+    $('coverInput').addEventListener('change', () => {
+      const f = $('coverInput').files[0];
+      if (!f) { $('coverPreview').hidden = true; return; }
+      $('coverPreview').src = URL.createObjectURL(f);
+      $('coverPreview').hidden = false;
+    });
+
+    // Guardar / cancelar agregar
+    $('saveGameBtn').addEventListener('click', saveGame);
+    $('cancelAddBtn').addEventListener('click', () => { closeModal('addModal'); resetAddForm(); });
+
+    // Primer gesto desbloquea AudioContext (requerido por navegadores)
+    document.addEventListener('pointerdown', ensureAudio, { once: true });
+    document.addEventListener('keydown', ensureAudio, { once: true });
+  }
+
+  /* ---------- Inicio ---------- */
+  async function init() {
+    bindEvents();
+    // Pedir almacenamiento persistente para que Android no borre los juegos
+    try {
+      if (navigator.storage && navigator.storage.persist) {
+        const persisted = await navigator.storage.persist();
+        console.log('[Kids Launcher] storage.persist():', persisted);
+      }
+    } catch (e) { /* no crítico */ }
+
+    try { await openDB(); } catch (e) {
+      toast('Error: no se pudo abrir la base de datos local.');
+      return;
+    }
+    await loadGames();
+    render();
+
+    // Registrar Service Worker con ruta relativa
+    if ('serviceWorker' in navigator) {
+      try {
+        const reg = await navigator.serviceWorker.register('./sw.js');
+        console.log('[Kids Launcher] SW registrado:', reg.scope);
+        // Si hay una versión nueva, activarla sin esperar
+        if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+      } catch (e) {
+        console.warn('[Kids Launcher] SW no registrado:', e);
+        toast('Aviso: sin Service Worker los juegos no funcionarán offline.');
+      }
+    }
+    // Mostrar aviso de instalación si el navegador lo permite
+    window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); window._deferredPrompt = e; });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+  else init();
+})();

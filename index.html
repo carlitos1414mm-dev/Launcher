@@ -1,0 +1,170 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f0f1f" />
+  <meta name="description" content="Kids Game Launcher - Lanzador de juegos HTML5 offline estilo consola para niños." />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Kids Game Launcher</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='110' fill='%237c4dff'/%3E%3Ctext x='256' y='340' font-size='220' text-anchor='middle'%3E%F0%9F%8E%AE%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- Fondo dinámico: se llena con la portada del juego seleccionado, con blur -->
+  <div id="bgBlur" aria-hidden="true"></div>
+  <div id="bgOverlay" aria-hidden="true"></div>
+
+  <!-- ===== HEADER ===== -->
+  <header class="topbar">
+    <div class="logo">
+      <span class="logo-emoji" aria-hidden="true">🎮</span>
+      <span class="logo-text">KIDS <b>GAME</b> LAUNCHER</span>
+    </div>
+    <div class="top-actions">
+      <button id="muteBtn" class="icon-btn" aria-label="Silencio" title="Silencio">🔊</button>
+      <button id="adminBtn" class="btn-admin" aria-label="Administrar juegos">⚙️ Administrar</button>
+    </div>
+  </header>
+
+  <!-- ===== LAUNCHER PRINCIPAL ===== -->
+  <main id="launcher">
+    <!-- Título grande del juego seleccionado -->
+    <section class="title-zone">
+      <h1 id="gameTitle" class="game-title">¡Hola, jugador!</h1>
+      <p id="gameSubtitle" class="game-subtitle">Elige un juego para empezar a jugar</p>
+    </section>
+
+    <!-- Anillo / Cover Flow -->
+    <section id="ringViewport" aria-label="Carrusel de juegos">
+      <div id="ring" role="listbox" aria-label="Lista de juegos"></div>
+      <!-- Flechas laterales para ratón / DeX -->
+      <button id="prevBtn" class="ring-arrow left" aria-label="Juego anterior">‹</button>
+      <button id="nextBtn" class="ring-arrow right" aria-label="Juego siguiente">›</button>
+    </section>
+
+    <!-- Botón JUGAR + ayuda de controles -->
+    <section class="play-zone">
+      <button id="playBtn" class="btn-play">▶ &nbsp;JUGAR</button>
+      <p class="hint">← → girar &nbsp;•&nbsp; Enter jugar &nbsp;•&nbsp; Rueda del ratón &nbsp;•&nbsp; Desliza con el dedo</p>
+    </section>
+
+    <!-- Estado vacío -->
+    <section id="emptyState" class="empty-state" hidden>
+      <div class="empty-card">
+        <div class="empty-emoji">🕹️</div>
+        <h2>¡Aún no hay juegos!</h2>
+        <p>Papá puede agregar el primer juego aquí.</p>
+        <button id="addFirstBtn" class="btn-primary">➕ Agregar primer juego</button>
+        <p class="empty-note">Se guarda en la tablet y funciona sin internet.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===== REPRODUCTOR DE JUEGO (pantalla completa) ===== -->
+  <div id="player" hidden>
+    <div class="player-bar">
+      <button id="exitBtn" class="btn-exit">⬅ Salir al Menú</button>
+      <span id="playerTitle" class="player-title"></span>
+      <span class="player-badge">ESC para salir</span>
+    </div>
+    <!-- El Service Worker sirve este iframe desde IndexedDB: ./play/{id}/index.html -->
+    <iframe id="gameFrame" title="Juego en curso" allow="autoplay; fullscreen; gamepad; accelerometer; gyroscope" allowfullscreen></iframe>
+  </div>
+
+  <!-- ===== MODAL: PUERTA PARA PAPÁ (hold 2.5s + suma) ===== -->
+  <div id="parentGateModal" class="modal" hidden>
+    <div class="modal-card">
+      <button class="modal-close" data-close="parentGateModal" aria-label="Cerrar">✕</button>
+      <h2>🔒 Solo para papá / mamá</h2>
+      <p class="modal-desc">Para abrir Administrar, mantén presionado el botón 2.5 segundos <b>o</b> resuelve la suma.</p>
+
+      <div class="hold-box">
+        <div class="hold-progress-wrap"><div id="holdProgress" class="hold-progress"></div></div>
+        <button id="holdBtn" class="btn-hold">👆 Mantener presionado…</button>
+        <p id="holdStatus" class="hold-status">Mantén presionado hasta que la barra se llene.</p>
+      </div>
+
+      <div class="divider"><span>o resuelve</span></div>
+
+      <div class="math-box">
+        <span id="mathQuestion" class="math-question">3 + 4 = ?</span>
+        <input id="mathAnswer" type="number" inputmode="numeric" placeholder="?" aria-label="Respuesta de la suma" />
+        <button id="mathCheckBtn" class="btn-primary">Entrar</button>
+        <p id="mathError" class="field-error" hidden>Respuesta incorrecta, intenta de nuevo.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== MODAL: ADMINISTRAR JUEGOS ===== -->
+  <div id="adminModal" class="modal" hidden>
+    <div class="modal-card wide">
+      <button class="modal-close" data-close="adminModal" aria-label="Cerrar">✕</button>
+      <h2>⚙️ Administrar juegos</h2>
+      <p class="modal-desc">Aquí papá puede agregar o eliminar juegos. Todo queda guardado en esta tablet.</p>
+      <button id="openAddBtn" class="btn-primary full">➕ Agregar juego nuevo</button>
+      <div id="gamesList" class="games-list"></div>
+      <p id="adminEmpty" class="admin-empty" hidden>Aún no hay juegos. Agrega el primero con el botón de arriba.</p>
+      <p class="storage-note" id="storageNote">Almacenamiento: calculando…</p>
+    </div>
+  </div>
+
+  <!-- ===== MODAL: AGREGAR JUEGO (3 formatos) ===== -->
+  <div id="addModal" class="modal" hidden>
+    <div class="modal-card wide">
+      <button class="modal-close" data-close="addModal" aria-label="Cerrar">✕</button>
+      <h2>➕ Agregar juego</h2>
+      <p class="modal-desc">El juego se guardará en la tablet y funcionará sin internet.</p>
+
+      <label class="field-label" for="gameTitleInput">Nombre del juego *</label>
+      <input id="gameTitleInput" type="text" placeholder="Ej: Aventura del Dinosaurio" maxlength="60" autocomplete="off" />
+
+      <label class="field-label" for="coverInput">Portada (opcional, imagen)</label>
+      <input id="coverInput" type="file" accept="image/*" />
+      <img id="coverPreview" class="cover-preview" alt="" hidden />
+
+      <!-- Pestañas de formato -->
+      <div class="tabs" role="tablist">
+        <button class="tab active" data-tab="single" role="tab">1. HTML único</button>
+        <button class="tab" data-tab="folder" role="tab">2. Carpeta</button>
+        <button class="tab" data-tab="zip" role="tab">3. ZIP</button>
+      </div>
+
+      <div id="panel-single" class="tab-panel">
+        <p class="tab-desc">Un solo archivo <b>.html</b> que ya incluye todo el juego.</p>
+        <input id="singleFileInput" type="file" accept=".html,text/html" />
+      </div>
+
+      <div id="panel-folder" class="tab-panel" hidden>
+        <p class="tab-desc">Una carpeta completa con <b>index.html</b> en su raíz. Se detecta y quita la carpeta raíz automáticamente.</p>
+        <input id="folderInput" type="file" webkitdirectory directory multiple />
+        <p class="small-note">En Android: elige la carpeta del juego. Debe contener un archivo index.html.</p>
+      </div>
+
+      <div id="panel-zip" class="tab-panel" hidden>
+        <p class="tab-desc">Un archivo <b>.zip</b> con index.html en su raíz o dentro de una sola carpeta. Se ignoran __MACOSX y .DS_Store.</p>
+        <input id="zipInput" type="file" accept=".zip,application/zip" />
+      </div>
+
+      <div class="add-progress-wrap"><div id="addProgress" class="add-progress"></div></div>
+      <p id="addStatus" class="add-status"></p>
+      <p id="addError" class="field-error" hidden></p>
+
+      <div class="modal-actions">
+        <button id="cancelAddBtn" class="btn-ghost">Cancelar</button>
+        <button id="saveGameBtn" class="btn-primary">💾 Guardar juego</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast de avisos -->
+  <div id="toast" class="toast" role="status" hidden></div>
+
+  <!-- JSZip desde CDN (el Service Worker lo cachea para uso offline posterior) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

@@ -1,0 +1,267 @@
+/* ============================================================
+   Kids Game Launcher — styles.css
+   Tema consola infantil: oscuro + neón suave, tipografía grande,
+   alto contraste, optimizado para tablet 11" táctil y Samsung DeX.
+   Solo rutas relativas. Sin dependencias externas.
+   ============================================================ */
+
+:root{
+  --bg:#0f0f1f;
+  --bg2:#17172e;
+  --card:#1e1e3a;
+  --card2:#25254a;
+  --text:#ffffff;
+  --muted:#c9c9e8;
+  --neon:#7c4dff;
+  --neon2:#00e5ff;
+  --pink:#ff4d8d;
+  --green:#2ee86b;
+  --yellow:#ffcc00;
+  --radius:24px;
+  --shadow:0 18px 45px rgba(0,0,0,.55);
+}
+
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{height:100%}
+body{
+  margin:0;
+  font-family:"Segoe UI","Nunito",system-ui,-apple-system,Roboto,Arial,sans-serif;
+  background:var(--bg);
+  color:var(--text);
+  overflow:hidden;
+  user-select:none;
+}
+
+/* Fondo dinámico con blur de la portada seleccionada */
+#bgBlur{
+  position:fixed;inset:0;z-index:-2;
+  background-size:cover;background-position:center;
+  filter:blur(38px) brightness(.45) saturate(1.2);
+  transform:scale(1.15);
+  transition:background-image .5s ease;
+}
+#bgOverlay{
+  position:fixed;inset:0;z-index:-1;
+  background:radial-gradient(ellipse at 50% 20%, rgba(124,77,255,.28), transparent 55%),
+             linear-gradient(180deg, rgba(15,15,31,.55), rgba(15,15,31,.92));
+}
+
+/* ---------- Topbar ---------- */
+.topbar{
+  height:68px;display:flex;align-items:center;justify-content:space-between;
+  padding:10px 18px 10px 22px;position:relative;z-index:10;
+}
+.logo{display:flex;align-items:center;gap:12px}
+.logo-emoji{font-size:34px;filter:drop-shadow(0 0 10px rgba(0,229,255,.7))}
+.logo-text{font-size:22px;font-weight:800;letter-spacing:.08em}
+.logo-text b{color:var(--neon2)}
+.top-actions{display:flex;gap:10px;align-items:center}
+.icon-btn{
+  width:48px;height:48px;border-radius:50%;border:2px solid rgba(255,255,255,.22);
+  background:rgba(255,255,255,.08);color:#fff;font-size:22px;cursor:pointer;
+}
+.icon-btn:hover{background:rgba(255,255,255,.18)}
+.btn-admin{
+  height:48px;padding:0 18px;border-radius:999px;border:2px solid rgba(255,255,255,.22);
+  background:rgba(255,255,255,.08);color:#fff;font-size:16px;font-weight:700;cursor:pointer;
+}
+.btn-admin:hover{background:rgba(255,255,255,.16)}
+
+/* ---------- Launcher ---------- */
+#launcher{height:calc(100% - 68px);display:flex;flex-direction:column;align-items:center;position:relative;z-index:5}
+.title-zone{text-align:center;padding:6px 16px 0;min-height:96px}
+.game-title{
+  margin:0;font-size:clamp(32px,5.2vw,58px);line-height:1.05;font-weight:900;letter-spacing:.01em;
+  text-shadow:0 4px 0 rgba(0,0,0,.35),0 0 28px rgba(124,77,255,.65);
+  animation:pop .35s ease;
+}
+@keyframes pop{from{transform:scale(.94);opacity:.4}to{transform:scale(1);opacity:1}}
+.game-subtitle{margin:6px 0 0;color:var(--muted);font-size:clamp(16px,2vw,20px);font-weight:600}
+
+/* Anillo / Cover Flow */
+#ringViewport{
+  position:relative;flex:1;width:100%;max-height:52vh;min-height:300px;
+  perspective:1300px;overflow:hidden;display:flex;align-items:center;justify-content:center;
+}
+#ring{position:relative;width:100%;height:100%;transform-style:preserve-3d}
+.game-card{
+  position:absolute;left:50%;top:50%;
+  width:238px;height:338px;margin-left:-119px;margin-top:-169px;
+  border-radius:var(--radius);overflow:hidden;cursor:pointer;
+  border:3px solid rgba(255,255,255,.18);
+  background:var(--card);
+  box-shadow:var(--shadow);
+  transition:transform .45s cubic-bezier(.22,1,.36,1), opacity .35s, filter .35s, border-color .25s;
+  will-change:transform;
+}
+.game-card img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.game-card .card-label{
+  position:absolute;left:0;right:0;bottom:0;padding:26px 12px 12px;
+  background:linear-gradient(180deg,transparent,rgba(0,0,0,.88));
+  font-size:17px;font-weight:800;text-align:center;line-height:1.2;text-shadow:0 2px 6px #000;
+}
+.game-card.center{
+  border-color:var(--neon2);
+  box-shadow:0 0 0 3px rgba(0,229,255,.35),0 0 42px rgba(0,229,255,.55),0 22px 50px rgba(0,0,0,.6);
+}
+.game-card.dim{filter:brightness(.62) saturate(.85)}
+.game-card:focus-visible{outline:3px solid var(--yellow);outline-offset:3px}
+.ring-arrow{
+  position:absolute;top:50%;transform:translateY(-50%);z-index:20;
+  width:58px;height:58px;border-radius:50%;border:none;
+  background:rgba(255,255,255,.14);color:#fff;font-size:36px;line-height:1;cursor:pointer;
+  backdrop-filter:blur(6px);
+}
+.ring-arrow:hover{background:rgba(255,255,255,.28)}
+.ring-arrow.left{left:14px}.ring-arrow.right{right:14px}
+
+/* Botón JUGAR */
+.play-zone{text-align:center;padding:6px 16px 14px}
+.btn-play{
+  border:none;cursor:pointer;color:#0f0f1f;background:var(--green);
+  font-size:26px;font-weight:900;letter-spacing:.06em;
+  padding:16px 62px;border-radius:999px;
+  box-shadow:0 10px 0 #159a3f,0 18px 32px rgba(46,232,107,.35);
+  transition:transform .12s, box-shadow .12s;
+}
+.btn-play:hover{transform:translateY(-1px)}
+.btn-play:active{transform:translateY(6px);box-shadow:0 4px 0 #159a3f}
+.hint{color:var(--muted);font-size:14px;margin:12px 0 0;font-weight:600}
+
+/* Estado vacío */
+.empty-state{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:18px}
+.empty-card{
+  background:rgba(30,30,58,.92);border:2px dashed rgba(255,255,255,.35);
+  border-radius:28px;padding:28px 30px;text-align:center;max-width:520px;width:100%;
+}
+.empty-emoji{font-size:72px}.empty-card h2{margin:8px 0 6px;font-size:30px}.empty-card p{color:var(--muted);font-size:18px}
+.empty-note{font-size:14px!important}
+
+/* Botones genéricos */
+.btn-primary{
+  border:none;cursor:pointer;background:var(--neon);color:#fff;
+  font-size:18px;font-weight:800;padding:14px 22px;border-radius:14px;
+}
+.btn-primary:hover{filter:brightness(1.12)}
+.btn-primary:disabled{opacity:.55;cursor:not-allowed}
+.btn-primary.full{width:100%}
+.btn-ghost{
+  border:2px solid rgba(255,255,255,.25);background:transparent;color:#fff;
+  font-size:17px;font-weight:700;padding:12px 20px;border-radius:14px;cursor:pointer;
+}
+
+/* ---------- Reproductor ---------- */
+#player{position:fixed;inset:0;z-index:100;background:#000;display:flex;flex-direction:column}
+#player[hidden]{display:none!important}
+.player-bar{
+  height:54px;flex-shrink:0;display:flex;align-items:center;gap:12px;
+  padding:0 12px;background:#14142a;border-bottom:1px solid rgba(255,255,255,.12);
+}
+.btn-exit{
+  border:none;cursor:pointer;background:var(--pink);color:#fff;
+  font-size:17px;font-weight:800;padding:10px 16px;border-radius:999px;
+}
+.player-title{font-size:18px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.player-badge{margin-left:auto;font-size:13px;color:var(--muted);font-weight:700;white-space:nowrap}
+#gameFrame{flex:1;width:100%;height:100%;border:0;background:#000;display:block}
+
+/* ---------- Modales ---------- */
+.modal{
+  position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.72);
+  display:flex;align-items:center;justify-content:center;padding:16px;
+  backdrop-filter:blur(4px);
+}
+.modal[hidden]{display:none!important}
+.modal-card{
+  position:relative;background:var(--bg2);border-radius:22px;
+  width:100%;max-width:560px;max-height:92vh;overflow:auto;
+  padding:26px 24px 22px;box-shadow:var(--shadow);border:1px solid rgba(255,255,255,.12);
+}
+.modal-card.wide{max-width:640px}
+.modal-card h2{margin:0 0 8px;font-size:26px}
+.modal-desc{color:var(--muted);font-size:16px;line-height:1.45;margin:0 0 16px}
+.modal-close{
+  position:absolute;top:12px;right:12px;width:40px;height:40px;border-radius:50%;
+  border:none;background:rgba(255,255,255,.12);color:#fff;font-size:18px;cursor:pointer;
+}
+.field-label{display:block;font-weight:800;margin:14px 0 6px;font-size:16px}
+input[type="text"],input[type="number"]{
+  width:100%;padding:13px 14px;border-radius:12px;border:2px solid rgba(255,255,255,.18);
+  background:#101022;color:#fff;font-size:17px;outline:none;
+}
+input[type="text"]:focus,input[type="number"]:focus{border-color:var(--neon2)}
+input[type="file"]{width:100%;padding:10px;background:#101022;border-radius:12px;border:2px dashed rgba(255,255,255,.25);font-size:15px;color:#fff}
+.cover-preview{width:100%;max-height:180px;object-fit:cover;border-radius:14px;margin-top:10px;border:2px solid rgba(255,255,255,.15)}
+.field-error{color:#ff6b8a;font-weight:700;font-size:15px;margin:10px 0 0}
+.small-note{color:var(--muted);font-size:13px;margin:8px 0 0}
+.divider{display:flex;align-items:center;gap:10px;color:var(--muted);font-weight:700;margin:18px 0}
+.divider::before,.divider::after{content:"";flex:1;height:1px;background:rgba(255,255,255,.18)}
+
+/* Tabs */
+.tabs{display:flex;gap:8px;margin:18px 0 12px}
+.tab{
+  flex:1;padding:12px 8px;border-radius:12px;border:2px solid rgba(255,255,255,.15);
+  background:rgba(255,255,255,.06);color:#fff;font-weight:800;font-size:15px;cursor:pointer;
+}
+.tab.active{background:var(--neon);border-color:var(--neon)}
+.tab-panel{background:rgba(255,255,255,.04);border-radius:14px;padding:14px}
+.tab-desc{margin:0 0 10px;color:var(--muted);font-size:15px;line-height:1.45}
+
+/* Hold para papá */
+.hold-box{text-align:center;background:rgba(255,255,255,.05);border-radius:16px;padding:16px}
+.hold-progress-wrap{height:16px;background:rgba(255,255,255,.12);border-radius:999px;overflow:hidden;margin-bottom:12px}
+.hold-progress{height:100%;width:0%;background:linear-gradient(90deg,var(--neon),var(--neon2));transition:width .05s linear}
+.btn-hold{
+  width:100%;padding:16px;border:none;border-radius:14px;cursor:pointer;
+  background:var(--yellow);color:#111;font-size:19px;font-weight:900;touch-action:none;
+}
+.btn-hold:active{filter:brightness(.92)}
+.hold-status{color:var(--muted);font-size:14px;margin:10px 0 0;font-weight:600}
+.math-box{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.math-question{font-size:24px;font-weight:900}
+.math-box input{flex:1;min-width:90px}
+
+/* Lista administrar */
+.games-list{display:flex;flex-direction:column;gap:10px;margin-top:14px}
+.game-row{
+  display:flex;gap:12px;align-items:center;background:#101022;
+  border:1px solid rgba(255,255,255,.1);border-radius:16px;padding:10px;
+}
+.game-row img{width:64px;height:84px;object-fit:cover;border-radius:10px;flex-shrink:0;background:#222}
+.game-row-info{flex:1;min-width:0}
+.game-row-info b{display:block;font-size:17px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.game-row-info span{color:var(--muted);font-size:13px}
+.btn-danger{
+  border:none;cursor:pointer;background:#ff3b5c;color:#fff;
+  font-size:14px;font-weight:800;padding:10px 14px;border-radius:12px;
+}
+.admin-empty{color:var(--muted);text-align:center;padding:16px 0 0}
+.storage-note{color:var(--muted);font-size:13px;text-align:center;margin:16px 0 0}
+
+/* Progreso + toast */
+.add-progress-wrap{height:10px;background:rgba(255,255,255,.1);border-radius:999px;overflow:hidden;margin:16px 0 6px}
+.add-progress{height:100%;width:0%;background:var(--green);transition:width .2s}
+.add-status{color:var(--muted);font-size:14px;margin:0;min-height:20px}
+.modal-actions{display:flex;gap:10px;justify-content:flex-end;margin-top:18px}
+.toast{
+  position:fixed;left:50%;bottom:22px;transform:translateX(-50%);z-index:120;
+  background:#fff;color:#111;font-weight:800;font-size:16px;
+  padding:12px 20px;border-radius:999px;box-shadow:var(--shadow);max-width:92vw;text-align:center;
+}
+
+/* ---------- Responsive: tablet vertical / DeX chico ---------- */
+@media (max-width:900px){
+  .logo-text{font-size:18px}
+  .game-card{width:200px;height:284px;margin-left:-100px;margin-top:-142px}
+  .btn-play{font-size:22px;padding:14px 44px}
+  .ring-arrow{width:48px;height:48px;font-size:30px}
+  .player-badge{display:none}
+}
+@media (max-height:620px){
+  #ringViewport{min-height:220px}
+  .game-card{width:168px;height:238px;margin-left:-84px;margin-top:-119px}
+  .title-zone{min-height:76px}
+}
+@media (prefers-reduced-motion:reduce){
+  *{animation:none!important;transition:none!important}
+}
