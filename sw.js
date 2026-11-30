@@ -7,7 +7,7 @@
    Solo rutas relativas. Funciona en subdirectorios de GitHub Pages.
    ================================================================== */
 
-const CACHE_NAME = 'kids-launcher-v3';
+const CACHE_NAME = 'kids-launcher-v4';
 const APP_SHELL = [
   './',
   './index.html',
@@ -39,6 +39,11 @@ self.addEventListener('activate', (event) => {
     await Promise.all(keys.map((k) => (k !== CACHE_NAME ? caches.delete(k) : null)));
     await self.clients.claim();
   })());
+});
+
+/* Mensaje desde app.js para forzar activacion inmediata */
+self.addEventListener('message', (event) => {
+  if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting();
 });
 
 /* ---------- Mapa de Content-Type exacto por extensión ---------- */
@@ -167,13 +172,33 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // 3) App Shell y resto: cache-first, con respaldo a red.
+  // 3) App Shell (index, css, js, manifest): NETWORK-FIRST.
+  // ANTES era cache-first y por eso el telefono seguia mostrando el anillo viejo
+  // aunque ya habias subido archivos nuevos: el SW viejo devolvia su cache sin
+  // preguntar a la red. Ahora: si hay internet, trae lo nuevo y actualiza cache.
+  // Si no hay internet, cae a cache.
+  const isAppShell = request.url.endsWith('/styles.css') || request.url.endsWith('/app.js') || request.url.endsWith('/manifest.json') || request.url.endsWith('/index.html') || url.pathname.endsWith('/');
+  if (isAppShell) {
+    event.respondWith((async () => {
+      try {
+        const net = await fetch(request, { cache: 'no-store' });
+        const cache = await caches.open(CACHE_NAME);
+        cache.put(request, net.clone()).catch(() => {});
+        return net;
+      } catch (e) {
+        const cached = await caches.match(request, { ignoreSearch: true });
+        if (cached) return cached;
+        return new Response('Sin conexión', { status: 503 });
+      }
+    })());
+    return;
+  }
+  // 4) Resto: cache-first, con respaldo a red.
   event.respondWith((async () => {
     const cached = await caches.match(request, { ignoreSearch: true });
     if (cached) return cached;
     try {
       const net = await fetch(request);
-      // Solo cachear mismo origen o el CDN de JSZip (opaco permitido).
       if (request.url.startsWith(self.location.origin) || request.url.includes('cdnjs.cloudflare.com')) {
         const cache = await caches.open(CACHE_NAME);
         cache.put(request, net.clone()).catch(() => {});

@@ -19,6 +19,7 @@
   const DB_VERSION = 1;
   const HOLD_MS = 2500;
   const MUTE_KEY = 'kgl_muted';
+  const APP_VERSION = 'v4';
 
   /* ---------- Estado ---------- */
   let db = null;
@@ -198,19 +199,21 @@
       const vp = $('ringViewport');
       const availH = (vp && vp.clientHeight) || Math.round(window.innerHeight * 0.45);
       const availW = (vp && vp.clientWidth) || window.innerWidth;
+      // Tarjeta mas angosta a proposito: si la central es muy ancha, no queda hueco para la vecina.
+      // En tu captura la central ocupaba 58% y tapaba casi toda la vecina. Ahora max 46%.
       let cardH = Math.min(338, Math.max(138, availH - 14));
       let cardW = cardH * 0.704; // proporcion 238x338
-      const maxW = availW * 0.58; // en telefono la central no ocupa mas del 58% del ancho
+      const maxW = availW * 0.46;
       if (cardW > maxW) { cardW = maxW; cardH = cardW / 0.704; }
       card.style.width = Math.round(cardW) + 'px';
       card.style.height = Math.round(cardH) + 'px';
       card.style.marginLeft = (-cardW / 2) + 'px';
       card.style.marginTop = (-cardH / 2) + 'px';
-      const spacing = cardW * 0.62; // separacion entre centros: empalme de solo ~38% del borde
+      const spacing = cardW * 0.85; // SEPARACION GRANDE: solo ~15% de empalme, la vecina se ve 85%
       const x = offset * spacing;
-      const y = Math.abs(offset) * 12 + Math.abs(offset) * Math.abs(offset) * 4;
-      const rotZ = offset * 16; // abanico: izquierda inclina a la izquierda, derecha a la derecha
-      const scale = offset === 0 ? 1 : Math.max(0.82, 1 - Math.abs(offset) * 0.06);
+      const y = Math.abs(offset) * 10 + Math.abs(offset) * Math.abs(offset) * 3;
+      const rotZ = offset * 22; // abanico bien marcado, como en la guia GameDeck
+      const scale = offset === 0 ? 1 : Math.max(0.88, 1 - Math.abs(offset) * 0.05);
       const opacity = Math.abs(offset) > 3 ? 0 : 1 - Math.abs(offset) * 0.08;
 
       card.style.transform = `translateX(${x}px) translateY(${y}px) rotate(${rotZ}deg) scale(${scale})`;
@@ -595,6 +598,14 @@
     $('adminBtn').addEventListener('click', () => { newMathChallenge(); openModal('parentGateModal'); });
     $('addFirstBtn').addEventListener('click', () => { newMathChallenge(); openModal('parentGateModal'); });
     $('openAddBtn').addEventListener('click', () => { closeModal('adminModal'); resetAddForm(); openModal('addModal'); });
+    const forceBtn = $('forceUpdateBtn');
+    if (forceBtn) forceBtn.addEventListener('click', async () => {
+      try {
+        if ('serviceWorker' in navigator) { const regs = await navigator.serviceWorker.getRegistrations(); for (const r of regs) await r.unregister(); }
+        if ('caches' in window) { const keys = await caches.keys(); for (const k of keys) await caches.delete(k); }
+      } catch (e) {}
+      window.location.reload();
+    });
 
     // Cerrar modales
     document.querySelectorAll('[data-close]').forEach((b) => {
@@ -658,13 +669,27 @@
     await loadGames();
     render();
 
-    // Registrar Service Worker con ruta relativa
+    // Mostrar version visible para comprobar que llego lo nuevo (arriba junto al logo)
+    const verEl = $('appVersion'); if (verEl) verEl.textContent = APP_VERSION;
+    // Registrar Service Worker con ruta relativa + auto-actualizacion
     if ('serviceWorker' in navigator) {
       try {
         const reg = await navigator.serviceWorker.register('./sw.js');
         console.log('[Kids Launcher] SW registrado:', reg.scope);
-        // Si hay una versión nueva, activarla sin esperar
-        if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
+        // Si hay version nueva, activarla y recargar UNA vez para mostrarla
+        let reloading = false;
+        navigator.serviceWorker.addEventListener('controllerchange', () => {
+          if (reloading) return; reloading = true; window.location.reload();
+        });
+        const activateWaiting = () => { if (reg.waiting) reg.waiting.postMessage({ type: 'SKIP_WAITING' }); };
+        if (reg.waiting) activateWaiting();
+        reg.addEventListener('updatefound', () => {
+          const nw = reg.installing;
+          if (!nw) return;
+          nw.addEventListener('statechange', () => { if (nw.state === 'installed' && navigator.serviceWorker.controller) activateWaiting(); });
+        });
+        // Revisar si hay actualizacion al abrir
+        reg.update().catch(() => {});
       } catch (e) {
         console.warn('[Kids Launcher] SW no registrado:', e);
         toast('Aviso: sin Service Worker los juegos no funcionarán offline.');

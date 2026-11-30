@@ -34,6 +34,7 @@ body{
   user-select:none;
   padding-top:env(safe-area-inset-top, 0px);
   padding-bottom:env(safe-area-inset-bottom, 0px);
+  display:flex;flex-direction:column;
 }
 
 /* Fondo dinámico con blur de la portada seleccionada */
@@ -52,12 +53,13 @@ body{
 
 /* ---------- Topbar ---------- */
 .topbar{
-  height:68px;display:flex;align-items:center;justify-content:space-between;
+  height:68px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;
   padding:10px 18px 10px 22px;position:relative;z-index:10;
 }
 .logo{display:flex;align-items:center;gap:12px}
 .logo-emoji{font-size:34px;filter:drop-shadow(0 0 10px rgba(0,229,255,.7))}
 .logo-text{font-size:22px;font-weight:800;letter-spacing:.08em}
+.app-version{font-size:11px;font-weight:800;background:rgba(0,229,255,.18);border:1px solid rgba(0,229,255,.45);color:#a8f5ff;padding:3px 7px;border-radius:999px;white-space:nowrap}
 .logo-text b{color:var(--neon2)}
 .top-actions{display:flex;gap:10px;align-items:center}
 .icon-btn{
@@ -72,7 +74,7 @@ body{
 .btn-admin:hover{background:rgba(255,255,255,.16)}
 
 /* ---------- Launcher ---------- */
-#launcher{height:calc(100dvh - 68px);height:calc(100% - 68px);display:flex;flex-direction:column;align-items:center;position:relative;z-index:5;min-height:0}
+#launcher{flex:1 1 auto;display:flex;flex-direction:column;align-items:center;position:relative;z-index:5;min-height:0}
 .title-zone{text-align:center;padding:6px 16px 0;min-height:0;flex-shrink:0}
 .game-title{
   margin:0;font-size:clamp(32px,5.2vw,58px);line-height:1.05;font-weight:900;letter-spacing:.01em;
@@ -283,7 +285,7 @@ input[type="file"]{width:100%;padding:10px;background:#101022;border-radius:12px
   /* Tamano de tarjeta lo calcula JS segun alto real, no fijo */
   .ring-arrow{width:54px;height:54px;font-size:32px}
   .ring-arrow.left{left:4px}.ring-arrow.right{right:4px}
-  .btn-play{font-size:22px;padding:16px 52px;width:82%;max-width:360px}
+  .btn-play{font-size:20px;padding:13px 36px;width:82%;max-width:360px}
   .hint{font-size:13px}
   .player-exit-float{right:10px;bottom:12px;padding:12px 16px;font-size:16px}
   .ring-track{height:140px;width:96%;top:44%}
