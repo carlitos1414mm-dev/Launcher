@@ -7,7 +7,7 @@
    Solo rutas relativas. Funciona en subdirectorios de GitHub Pages.
    ================================================================== */
 
-const CACHE_NAME = 'kids-launcher-v1';
+const CACHE_NAME = 'kids-launcher-v2';
 const APP_SHELL = [
   './',
   './index.html',

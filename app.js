@@ -32,6 +32,7 @@
   let wheelCooldown = false;
   let touchStartX = null;
   let touchStartY = null;
+  let lastSwipeAt = 0;
   let holdTimer = null;
   let holdStart = 0;
   let holdRaf = null;
@@ -134,11 +135,14 @@
   /* ---------- Render: Anillo 3D ---------- */
   function render() {
     const hasGames = games.length > 0;
+    // CORREGIDO: con CSS [hidden]{display:none!important} el emptyState ya no tapa nada.
+    // Ademas ocultamos ring y zona JUGAR con display:none cuando no hay juegos, no con visibility.
     $('emptyState').hidden = hasGames;
-    $('ringViewport').style.visibility = hasGames ? 'visible' : 'hidden';
+    $('ringViewport').style.display = hasGames ? '' : 'none';
+    const pz = $('playZone'); if (pz) pz.style.display = hasGames ? '' : 'none';
     $('playBtn').style.display = hasGames ? '' : 'none';
     $('gameSubtitle').style.display = hasGames ? '' : 'none';
-    document.querySelector('.hint').style.display = hasGames ? '' : 'none';
+    const hintEl = document.querySelector('.hint'); if (hintEl) hintEl.style.display = hasGames ? '' : 'none';
 
     if (!hasGames) {
       $('gameTitle').textContent = '¡Hola, jugador!';
@@ -186,21 +190,30 @@
       label.textContent = g.title;
       card.appendChild(label);
 
-      // --- Geometría del anillo ---
-      // translateX con seno, translateY con arco hacia abajo, escala y rotateY
-      const angle = offset * 0.42;                    // separación angular
-      const x = Math.sin(angle) * 385;                // radio horizontal
-      const y = Math.abs(offset) * 26 + (1 - Math.cos(angle)) * 95; // arco descendente
-      const scale = Math.max(0.52, 1 - Math.abs(offset) * 0.15);
-      const rotateY = -offset * 20;
-      const opacity = Math.abs(offset) > 4 ? 0 : 1 - Math.abs(offset) * 0.13;
+      // --- Geometría del anillo: ARCO MARCADO como en el dibujo ---
+      // Centro alto y grande, laterales cada vez mas abajo, mas chicos y mas girados.
+      // Forma un arco en forma de colina: centro arriba, lados bajando.
+      // y = caida lineal + caida cuadratica (1-cos) para que el arco se note de verdad.
+      const vw = window.innerWidth || 900;
+      const isPhone = vw < 480;
+      const isTablet = vw < 900;
+      const radius = isPhone ? 132 : isTablet ? 238 : 315;
+      const yStep = isPhone ? 34 : isTablet ? 42 : 46;
+      const yArc = isPhone ? 78 : isTablet ? 108 : 125;
+      const angle = offset * 0.46;
+      const x = Math.sin(angle) * radius;
+      const y = Math.abs(offset) * yStep + (1 - Math.cos(angle)) * yArc + Math.abs(offset) * Math.abs(offset) * (isPhone ? 10 : 16);
+      const scale = offset === 0 ? 1 : Math.max(0.38, 1 - Math.abs(offset) * 0.20);
+      const rotateY = -offset * 26;
+      const opacity = Math.abs(offset) > 3 ? 0 : 1 - Math.abs(offset) * 0.14;
 
       card.style.transform = `translateX(${x}px) translateY(${y}px) scale(${scale}) rotateY(${rotateY}deg)`;
       card.style.zIndex = String(100 - Math.abs(offset));
       card.style.opacity = String(opacity);
-      card.style.pointerEvents = Math.abs(offset) > 4 ? 'none' : 'auto';
+      card.style.pointerEvents = Math.abs(offset) > 3 ? 'none' : 'auto';
 
       card.addEventListener('click', () => {
+        if (Date.now() - lastSwipeAt < 350) return; // fue un swipe, no un toque
         if (offset === 0) { playSelected(); return; }
         selectGame(i);
       });
@@ -232,8 +245,8 @@
     $('exitBtn').focus();
   }
   function closePlayer() {
+    try { $('gameFrame').src = 'about:blank'; } catch (e) {}
     $('player').hidden = true;
-    $('gameFrame').src = 'about:blank';
     document.body.style.overflow = '';
     playMenu();
   }
@@ -507,6 +520,7 @@
     $('prevBtn').addEventListener('click', () => move(-1));
     $('nextBtn').addEventListener('click', () => move(1));
     $('exitBtn').addEventListener('click', closePlayer);
+    const exitFloat = $('exitFloatBtn'); if (exitFloat) exitFloat.addEventListener('click', closePlayer);
 
     // Mute
     const updateMuteIcon = () => { $('muteBtn').textContent = isMuted ? '🔇' : '🔊'; };
@@ -545,20 +559,29 @@
       move(e.deltaY > 0 ? 1 : -1);
     }, { passive: false });
 
-    // Swipe táctil
-    const viewport = $('ringViewport');
-    viewport.addEventListener('touchstart', (e) => {
+    // Swipe táctil - CORREGIDO: escucha en todo #launcher (no solo en el viewport),
+    // porque antes el overlay lo tapaba. Umbral 45px y debe ser mas horizontal que vertical.
+    const swipeArea = $('launcher');
+    swipeArea.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 1) return;
       const t = e.changedTouches[0];
       touchStartX = t.clientX; touchStartY = t.clientY;
     }, { passive: true });
-    viewport.addEventListener('touchend', (e) => {
+    swipeArea.addEventListener('touchend', (e) => {
       if (touchStartX === null) return;
       const t = e.changedTouches[0];
       const dx = t.clientX - touchStartX;
       const dy = t.clientY - touchStartY;
       touchStartX = null; touchStartY = null;
-      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) move(dx < 0 ? 1 : -1);
+      if (Math.abs(dx) > 45 && Math.abs(dx) > Math.abs(dy) * 1.5) {
+        lastSwipeAt = Date.now();
+        move(dx < 0 ? 1 : -1);
+      }
     }, { passive: true });
+    // Rueda solo en viewport (mouse / DeX) - se mantiene abajo.
+    // Re-render al rotar o cambiar de tamano (telefono <-> tablet, vertical <-> horizontal)
+    window.addEventListener('resize', () => { render(); });
+    window.addEventListener('orientationchange', () => { setTimeout(render, 150); });
 
     // Flujo Papá -> Administrar
     $('adminBtn').addEventListener('click', () => { newMathChallenge(); openModal('parentGateModal'); });

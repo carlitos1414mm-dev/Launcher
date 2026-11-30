@@ -40,6 +40,7 @@
 
     <!-- Anillo / Cover Flow -->
     <section id="ringViewport" aria-label="Carrusel de juegos">
+      <div class="ring-track" aria-hidden="true"></div>
       <div id="ring" role="listbox" aria-label="Lista de juegos"></div>
       <!-- Flechas laterales para ratón / DeX -->
       <button id="prevBtn" class="ring-arrow left" aria-label="Juego anterior">‹</button>
@@ -47,9 +48,9 @@
     </section>
 
     <!-- Botón JUGAR + ayuda de controles -->
-    <section class="play-zone">
+    <section class="play-zone" id="playZone">
       <button id="playBtn" class="btn-play">▶ &nbsp;JUGAR</button>
-      <p class="hint">← → girar &nbsp;•&nbsp; Enter jugar &nbsp;•&nbsp; Rueda del ratón &nbsp;•&nbsp; Desliza con el dedo</p>
+      <p class="hint">← → girar &nbsp;•&nbsp; Enter jugar &nbsp;•&nbsp; Rueda del ratón &nbsp;•&nbsp; Desliza con el dedo &nbsp;•&nbsp; Toca la portada central para jugar</p>
     </section>
 
     <!-- Estado vacío -->
@@ -71,6 +72,7 @@
       <span id="playerTitle" class="player-title"></span>
       <span class="player-badge">ESC para salir</span>
     </div>
+    <button id="exitFloatBtn" class="player-exit-float" aria-label="Salir al menú">✕ Salir</button>
     <!-- El Service Worker sirve este iframe desde IndexedDB: ./play/{id}/index.html -->
     <iframe id="gameFrame" title="Juego en curso" allow="autoplay; fullscreen; gamepad; accelerometer; gyroscope" allowfullscreen></iframe>
   </div>
