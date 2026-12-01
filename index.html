@@ -14,6 +14,21 @@
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
+  <!-- ===== SPLASH: carita del icono que guina el ojo ===== -->
+  <div id="splash" role="img" aria-label="Cargando Kids Game Launcher">
+    <div class="splash-face" id="splashFace">
+      <div class="face-gamepad" aria-hidden="true">🎮</div>
+      <div class="face-eyes">
+        <div class="face-eye eye-left"><div class="pupil"></div></div>
+        <div class="face-eye eye-right"><div class="pupil"></div></div>
+      </div>
+      <div class="face-mouth" aria-hidden="true"></div>
+    </div>
+    <p class="splash-text">KIDS <b>GAME</b> LAUNCHER</p>
+    <p class="splash-sub">¡Hola, jugador!</p>
+    <p class="splash-tap">Toca para entrar</p>
+  </div>
+  <div id="openFlash" aria-hidden="true"></div>
   <!-- Fondo dinámico: se llena con la portada del juego seleccionado, con blur -->
   <div id="bgBlur" aria-hidden="true"></div>
   <div id="bgOverlay" aria-hidden="true"></div>
@@ -23,9 +38,10 @@
     <div class="logo">
       <span class="logo-emoji" aria-hidden="true">🎮</span>
       <span class="logo-text">KIDS <b>GAME</b> LAUNCHER</span>
-      <span class="app-version" id="appVersion">v4</span>
+      <span class="app-version" id="appVersion">v5</span>
     </div>
     <div class="top-actions">
+      <button id="musicBtn" class="icon-btn active" aria-label="Música de fondo" title="Música de fondo">🎵</button>
       <button id="muteBtn" class="icon-btn" aria-label="Silencio" title="Silencio">🔊</button>
       <button id="adminBtn" class="btn-admin" aria-label="Administrar juegos">⚙️ Administrar</button>
     </div>
@@ -161,6 +177,31 @@
       <div class="modal-actions">
         <button id="cancelAddBtn" class="btn-ghost">Cancelar</button>
         <button id="saveGameBtn" class="btn-primary">💾 Guardar juego</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== MODAL: EDITAR JUEGO ===== -->
+  <div id="editModal" class="modal" hidden>
+    <div class="modal-card wide">
+      <button class="modal-close" data-close="editModal" aria-label="Cerrar">✕</button>
+      <h2>✏️ Editar juego</h2>
+      <p class="modal-desc">Cambia el nombre, la portada o reemplaza los archivos del juego. Si no eliges archivo nuevo, se queda el juego actual.</p>
+      <label class="field-label" for="editTitleInput">Nombre del juego *</label>
+      <input id="editTitleInput" type="text" placeholder="Nombre del juego" maxlength="60" autocomplete="off" />
+      <label class="field-label" for="editCoverInput">Portada nueva (opcional)</label>
+      <input id="editCoverInput" type="file" accept="image/*" />
+      <img id="editCoverPreview" class="cover-preview" alt="" hidden />
+      <label class="field-label">Reemplazar archivos del juego (opcional)</label>
+      <p class="small-note" style="margin:0 0 8px">Elige SOLO UNO: un HTML único o un ZIP. Si no eliges nada, el juego se queda como está.</p>
+      <label class="field-label" for="editSingleFileInput" style="font-size:14px;margin:6px 0 4px">1. HTML único</label>
+      <input id="editSingleFileInput" type="file" accept=".html,text/html" />
+      <label class="field-label" for="editZipInput" style="font-size:14px;margin:12px 0 4px">2. ZIP con index.html</label>
+      <input id="editZipInput" type="file" accept=".zip,application/zip" />
+      <p id="editError" class="field-error" hidden></p>
+      <div class="modal-actions">
+        <button id="cancelEditBtn" class="btn-ghost">Cancelar</button>
+        <button id="saveEditBtn" class="btn-primary">💾 Guardar cambios</button>
       </div>
     </div>
   </div>

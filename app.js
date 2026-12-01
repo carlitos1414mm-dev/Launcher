@@ -2,7 +2,8 @@
    Kids Game Launcher — app.js
    Lógica completa del launcher:
    - IndexedDB GameLauncherDB: stores "games" y "files"
-   - Abanico (fan) estilo GameDeck: separacion 62% del ancho, giro Z, pivote abajo
+   - Abanico (fan) estilo GameDeck: separacion 85% del ancho, giro Z, pivote abajo
+   - Splash con carita que guina, musica de fondo sintetizada, editar juegos, animacion al abrir
    - Controles: teclado, rueda de ratón, clic, swipe táctil
    - Sonidos sintetizados con Web Audio API (sin mp3 externos)
    - Modo Papá: hold 2.5s + suma sencilla
@@ -19,7 +20,8 @@
   const DB_VERSION = 1;
   const HOLD_MS = 2500;
   const MUTE_KEY = 'kgl_muted';
-  const APP_VERSION = 'v4';
+  const APP_VERSION = 'v5';
+  const MUSIC_KEY = 'kgl_music';
 
   /* ---------- Estado ---------- */
   let db = null;
@@ -35,6 +37,12 @@
   let touchStartY = null;
   let lastSwipeAt = 0;
   let holdTimer = null;
+  // Musica de fondo + splash + edicion
+  let musicOn = localStorage.getItem(MUSIC_KEY) !== '0'; // por defecto prendida
+  let musicStarted = false;
+  let musicTimer = null;
+  let musicStep = 0;
+  let editingGameId = null;
   let holdStart = 0;
   let holdRaf = null;
 
@@ -246,19 +254,76 @@
   function playSelected() {
     if (!games.length) return;
     const game = games[selectedIndex];
+    // Animacion de apertura: la portada central hace zoom y un flash neón cubre la pantalla
+    const centerCard = document.querySelector('.game-card.center');
+    if (centerCard) centerCard.classList.add('opening');
+    const flash = $('openFlash'); if (flash) flash.classList.add('active');
     playStart();
-    $('playerTitle').textContent = game.title;
-    $('player').hidden = false;
-    document.body.style.overflow = 'hidden';
-    // Ruta virtual que el Service Worker resuelve desde IndexedDB
-    $('gameFrame').src = './play/' + encodeURIComponent(game.id) + '/index.html';
-    $('exitBtn').focus();
+    stopBgMusic(); // la musica del launcher se pausa dentro del juego
+    setTimeout(() => {
+      if (flash) flash.classList.remove('active');
+      $('playerTitle').textContent = game.title;
+      $('player').hidden = false;
+      document.body.style.overflow = 'hidden';
+      // Ruta virtual que el Service Worker resuelve desde IndexedDB
+      $('gameFrame').src = './play/' + encodeURIComponent(game.id) + '/index.html';
+      $('exitBtn').focus();
+    }, 380);
   }
   function closePlayer() {
     try { $('gameFrame').src = 'about:blank'; } catch (e) {}
     $('player').hidden = true;
     document.body.style.overflow = '';
     playMenu();
+    if (musicOn) startBgMusic(); // al volver al launcher, vuelve la musiquita
+  }
+
+  /* ---------- Splash: carita que guina ---------- */
+  function hideSplash() {
+    const s = $('splash'); if (!s || s.hidden) return;
+    s.classList.add('hide');
+    setTimeout(() => { s.hidden = true; }, 450);
+  }
+  function playSplashWink() {
+    const face = $('splashFace'); if (!face) return;
+    // Guiño: ojo derecho se cierra 300ms. Luego parpadeo de los dos.
+    setTimeout(() => face.classList.add('winking'), 550);
+    setTimeout(() => face.classList.remove('winking'), 900);
+    setTimeout(() => face.classList.add('blinking'), 1250);
+    setTimeout(() => face.classList.remove('blinking'), 1450);
+    setTimeout(hideSplash, 1750);
+  }
+
+  /* ---------- Musica de fondo (sintetizada, sin mp3, 100% offline) ---------- */
+  // Melodia alegre en Do mayor, 8 pasos, con bajo cada 4 pasos. Volumen bajito para no cansar.
+  const MUSIC_MELODY = [523.25, 659.25, 783.99, 659.25, 880.00, 783.99, 659.25, 523.25];
+  const MUSIC_BASS = [130.81, 130.81, 196.00, 164.81, 130.81, 196.00, 164.81, 130.81];
+  function playMusicStep() {
+    if (!musicOn || isMuted) return;
+    if ($('player') && !$('player').hidden) return; // dentro del juego, silencio
+    const mel = MUSIC_MELODY[musicStep % MUSIC_MELODY.length];
+    const bass = MUSIC_BASS[musicStep % MUSIC_BASS.length];
+    tone(mel, 0, 0.32, 'triangle', 0.045);
+    if (musicStep % 2 === 0) tone(bass, 0, 0.30, 'sine', 0.035);
+    if (musicStep % 4 === 0) tone(mel * 2, 0.02, 0.18, 'sine', 0.018);
+    musicStep++;
+  }
+  function startBgMusic() {
+    if (musicStarted || !musicOn) return;
+    ensureAudio(); if (!audioCtx) return;
+    musicStarted = true; musicStep = 0;
+    playMusicStep();
+    musicTimer = setInterval(playMusicStep, 340);
+  }
+  function stopBgMusic() {
+    if (musicTimer) clearInterval(musicTimer);
+    musicTimer = null; musicStarted = false;
+  }
+  function updateMusicIcon() {
+    const b = $('musicBtn'); if (!b) return;
+    b.textContent = musicOn ? '🎵' : '🔇';
+    b.classList.toggle('active', musicOn);
+    b.title = musicOn ? 'Pausar música de fondo' : 'Poner música de fondo';
   }
 
   /* ---------- Modales genéricos ---------- */
@@ -317,10 +382,16 @@
       const b = document.createElement('b'); b.textContent = g.title;
       const s = document.createElement('span'); s.textContent = 'Agregado: ' + formatDate(g.createdAt);
       info.append(b, s);
+      const actions = document.createElement('div');
+      actions.className = 'game-row-actions';
+      const edit = document.createElement('button');
+      edit.className = 'btn-edit'; edit.textContent = '✏️ Editar';
+      edit.addEventListener('click', () => openEditModal(g));
       const del = document.createElement('button');
       del.className = 'btn-danger'; del.textContent = '🗑 Eliminar';
       del.addEventListener('click', () => deleteGame(g));
-      row.append(img, info, del);
+      actions.append(edit, del);
+      row.append(img, info, actions);
       list.appendChild(row);
     });
     // Estimación de almacenamiento
@@ -356,6 +427,82 @@
     await loadGames();
     render(); renderAdminList();
     toast('🗑 Juego eliminado');
+  }
+
+  /* ---------- Editar juego ya cargado ---------- */
+  async function deleteFilesForGame(gameId) {
+    const allFiles = await idbGetAll('files');
+    const toDelete = allFiles.filter((f) => f.key === gameId || f.key.startsWith(gameId + '/')).map((f) => f.key);
+    for (const key of toDelete) {
+      await new Promise((resolve) => {
+        const tx = db.transaction(['files'], 'readwrite');
+        tx.objectStore('files').delete(key);
+        tx.oncomplete = () => resolve(); tx.onerror = () => resolve();
+      });
+    }
+  }
+  function openEditModal(game) {
+    editingGameId = game.id;
+    $('editError').hidden = true;
+    $('editTitleInput').value = game.title;
+    $('editCoverInput').value = '';
+    $('editSingleFileInput').value = '';
+    $('editZipInput').value = '';
+    const prev = $('editCoverPreview');
+    const cu = coverUrlFor(game);
+    if (cu) { prev.src = cu; prev.hidden = false; } else prev.hidden = true;
+    closeModal('adminModal');
+    openModal('editModal');
+    setTimeout(() => $('editTitleInput').focus(), 60);
+  }
+  async function saveEdit() {
+    if (!editingGameId) return;
+    const game = games.find((g) => g.id === editingGameId);
+    if (!game) return;
+    const title = $('editTitleInput').value.trim();
+    $('editError').hidden = true;
+    if (!title) { $('editError').textContent = 'Escribe el nombre del juego.'; $('editError').hidden = false; return; }
+    const btn = $('saveEditBtn'); btn.disabled = true;
+    try {
+      // Portada: nueva si eligio, si no la actual
+      let coverBlob = game.coverBlob;
+      const newCover = $('editCoverInput').files[0];
+      if (newCover) coverBlob = newCover;
+      // Archivos: solo si eligio reemplazo (HTML unico tiene prioridad, si no ZIP)
+      let newFiles = null;
+      const singleF = $('editSingleFileInput').files[0];
+      const zipF = $('editZipInput').files[0];
+      if (singleF) newFiles = [{ path: 'index.html', blob: singleF }];
+      else if (zipF) {
+        if (typeof JSZip === 'undefined') throw new Error('JSZip no está cargado. Conéctate a internet una vez para cachearlo y reintenta.');
+        const zip = await JSZip.loadAsync(zipF);
+        const out = [];
+        for (const entry of Object.values(zip.files)) {
+          if (entry.dir) continue;
+          out.push({ path: entry.name, blob: await entry.async('blob') });
+        }
+        newFiles = normalizeFiles(out);
+        if (!newFiles.length || !findIndex(newFiles)) throw new Error('El ZIP no trae un index.html válido.');
+      }
+      if (newFiles) {
+        newFiles = normalizeFiles(newFiles);
+        if (!findIndex(newFiles)) throw new Error('No se encontró index.html en el reemplazo.');
+        await deleteFilesForGame(game.id);
+        for (const f of newFiles) await idbPut('files', { key: game.id + '/' + f.path, gameId: game.id, path: f.path, blob: f.blob });
+      }
+      // Guardar cambios sin cambiar fecha de creacion ni id, para no reordenar el anillo
+      revokeCoverUrl(game.id);
+      await idbPut('games', { id: game.id, title, coverBlob, createdAt: game.createdAt });
+      await loadGames();
+      selectedIndex = games.findIndex((g) => g.id === game.id);
+      render(); renderAdminList();
+      closeModal('editModal');
+      editingGameId = null;
+      toast('✅ ¡Juego actualizado!');
+    } catch (e) {
+      $('editError').textContent = e.message || 'Error al guardar cambios.';
+      $('editError').hidden = false;
+    } finally { btn.disabled = false; }
   }
 
   /* ---------- Normalización de rutas (carpeta / ZIP) ---------- */
@@ -539,7 +686,7 @@
       isMuted = !isMuted;
       localStorage.setItem(MUTE_KEY, isMuted ? '1' : '0');
       updateMuteIcon();
-      if (!isMuted) playMenu();
+      if (!isMuted) { playMenu(); if (musicOn) startBgMusic(); } else stopBgMusic();
     });
 
     // Teclado global
@@ -646,9 +793,35 @@
     $('saveGameBtn').addEventListener('click', saveGame);
     $('cancelAddBtn').addEventListener('click', () => { closeModal('addModal'); resetAddForm(); });
 
-    // Primer gesto desbloquea AudioContext (requerido por navegadores)
-    document.addEventListener('pointerdown', ensureAudio, { once: true });
-    document.addEventListener('keydown', ensureAudio, { once: true });
+    // Musica de fondo: boton + arranca con el primer toque (el navegador lo exige)
+    updateMusicIcon();
+    $('musicBtn').addEventListener('click', () => {
+      ensureAudio();
+      musicOn = !musicOn;
+      localStorage.setItem(MUSIC_KEY, musicOn ? '1' : '0');
+      updateMusicIcon();
+      if (musicOn) startBgMusic(); else stopBgMusic();
+      if (musicOn) playMenu();
+    });
+    // Splash: toca para entrar antes, si no se va solo
+    const splashEl = $('splash');
+    if (splashEl) splashEl.addEventListener('click', hideSplash);
+    playSplashWink();
+
+    // Editar juego
+    $('editCoverInput').addEventListener('change', () => {
+      const f = $('editCoverInput').files[0];
+      if (!f) return;
+      $('editCoverPreview').src = URL.createObjectURL(f);
+      $('editCoverPreview').hidden = false;
+    });
+    $('saveEditBtn').addEventListener('click', saveEdit);
+    $('cancelEditBtn').addEventListener('click', () => { closeModal('editModal'); editingGameId = null; });
+
+    // Primer gesto desbloquea AudioContext (requerido por navegadores) y arranca la musica
+    const unlockAndMusic = () => { ensureAudio(); if (musicOn) startBgMusic(); };
+    document.addEventListener('pointerdown', unlockAndMusic, { once: true });
+    document.addEventListener('keydown', unlockAndMusic, { once: true });
   }
 
   /* ---------- Inicio ---------- */

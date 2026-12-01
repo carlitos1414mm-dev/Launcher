@@ -319,3 +319,37 @@ input[type="file"]{width:100%;padding:10px;background:#101022;border-radius:12px
 @media (prefers-reduced-motion:reduce){
   *{animation:none!important;transition:none!important}
 }
+
+/* ---------- Splash: carita del icono que guina ---------- */
+#splash{position:fixed;inset:0;z-index:200;background:#0f0f1f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;transition:opacity .45s ease, visibility .45s;cursor:pointer}
+#splash.hide{opacity:0;visibility:hidden;pointer-events:none}
+.splash-face{width:178px;height:178px;background:#7c4dff;border-radius:36px;position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;box-shadow:0 20px 50px rgba(124,77,255,.45),0 0 0 4px rgba(0,229,255,.18);animation:splashPop .5s cubic-bezier(.22,1.4,.36,1), splashFloat 2.4s ease-in-out infinite 0.6s}
+@keyframes splashPop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@keyframes splashFloat{0%,100%{transform:translateY(0)}50%{transform:translateY(-8px)}}
+.face-gamepad{font-size:52px;line-height:1;filter:drop-shadow(0 4px 8px rgba(0,0,0,.35))}
+.face-eyes{display:flex;gap:28px}
+.face-eye{width:44px;height:44px;background:#fff;border-radius:50%;display:flex;align-items:center;justify-content:center;transition:transform .18s ease;transform-origin:center}
+.face-eye .pupil{width:20px;height:20px;background:#111;border-radius:50%;position:relative}
+.face-eye .pupil::after{content:"";position:absolute;top:4px;left:4px;width:6px;height:6px;background:#fff;border-radius:50%}
+.splash-face.winking .eye-right{transform:scaleY(.08)}
+.splash-face.blinking .face-eye{transform:scaleY(.08)}
+.face-mouth{width:92px;height:16px;background:#00e5ff;border-radius:999px;box-shadow:0 0 16px rgba(0,229,255,.6)}
+.splash-text{margin:14px 0 0;font-size:26px;font-weight:900;letter-spacing:.08em}
+.splash-text b{color:var(--neon2)}
+.splash-sub{margin:0;color:var(--muted);font-size:18px;font-weight:700}
+.splash-tap{margin:14px 0 0;color:rgba(255,255,255,.55);font-size:13px;font-weight:700;animation:splashTap 1.2s ease-in-out infinite}
+@keyframes splashTap{0%,100%{opacity:.45}50%{opacity:1}}
+/* Flash / zoom al abrir un juego */
+#openFlash{position:fixed;inset:0;z-index:90;background:radial-gradient(circle at 50% 50%, rgba(0,229,255,.35), rgba(124,77,255,.35) 45%, rgba(15,15,31,.9) 100%);opacity:0;pointer-events:none;transition:opacity .35s ease}
+#openFlash.active{opacity:1}
+.game-card.opening{animation:cardZoom .42s cubic-bezier(.22,1,.36,1) forwards !important;border-color:var(--neon2) !important}
+@keyframes cardZoom{from{transform:scale(1)}to{transform:scale(1.18) rotate(0deg);opacity:.6}}
+#player:not([hidden]){animation:playerIn .45s cubic-bezier(.22,1,.36,1)}
+@keyframes playerIn{from{opacity:0;transform:scale(.94) translateY(18px)}to{opacity:1;transform:scale(1) translateY(0)}}
+/* Boton musica activo */
+.icon-btn.active{background:rgba(0,229,255,.22);border-color:rgba(0,229,255,.6)}
+/* Boton editar en Administrar */
+.btn-edit{border:none;cursor:pointer;background:#7c4dff;color:#fff;font-size:14px;font-weight:800;padding:10px 14px;border-radius:12px;white-space:nowrap}
+.btn-edit:hover{filter:brightness(1.12)}
+.game-row-actions{display:flex;gap:8px;flex-shrink:0}
+@media (max-width:600px){.splash-face{width:150px;height:150px}.face-eye{width:38px;height:38px}.face-eye .pupil{width:17px;height:17px}}
