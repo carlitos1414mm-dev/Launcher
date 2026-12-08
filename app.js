@@ -4,6 +4,7 @@
    - IndexedDB GameLauncherDB: stores "games" y "files"
    - Abanico (fan) estilo GameDeck: separacion 85% del ancho, giro Z, pivote abajo
    - Splash con carita que guina, musica de fondo sintetizada, editar juegos, animacion al abrir
+   - Gamepad GENERICO: cualquier control estandar (Xbox / PlayStation / Switch / Kishi / 8BitDo / Bluetooth / USB) via Gamepad API
    - Controles: teclado, rueda de ratón, clic, swipe táctil
    - Sonidos sintetizados con Web Audio API (sin mp3 externos)
    - Modo Papá: hold 2.5s + suma sencilla
@@ -20,7 +21,7 @@
   const DB_VERSION = 1;
   const HOLD_MS = 2500;
   const MUTE_KEY = 'kgl_muted';
-  const APP_VERSION = 'v5';
+  const APP_VERSION = 'v6.2';
   const MUSIC_KEY = 'kgl_music';
 
   /* ---------- Estado ---------- */
@@ -43,6 +44,15 @@
   let musicTimer = null;
   let musicStep = 0;
   let editingGameId = null;
+  // Gamepad GENERICO: no es solo Kishi. Cualquier control que Chrome vea como 'standard' funciona.
+  // Xbox: A=0 B=1 X=2 Y=3 | PlayStation: ✕=0 ◯=1 □=2 △=3 (mismos indices) | Switch Pro: A=1 B=0 (se intercambia solo)
+  let gamepadIndex = -1;
+  let gamepadName = '';
+  let gamepadPrevButtons = [];
+  let gamepadPrevAxes = [];
+  let gamepadLastMoveAt = 0;
+  let gamepadStartHoldStart = 0;
+  let gamepadRaf = null;
   let holdStart = 0;
   let holdRaf = null;
 
@@ -278,20 +288,53 @@
     if (musicOn) startBgMusic(); // al volver al launcher, vuelve la musiquita
   }
 
-  /* ---------- Splash: carita que guina ---------- */
+  /* ---------- Splash: Desfile de Owen (como el gallo: linea, caminantes, texto detras) ---------- */
   function hideSplash() {
     const s = $('splash'); if (!s || s.hidden) return;
     s.classList.add('hide');
     setTimeout(() => { s.hidden = true; }, 450);
   }
-  function playSplashWink() {
-    const face = $('splashFace'); if (!face) return;
-    // Guiño: ojo derecho se cierra 300ms. Luego parpadeo de los dos.
-    setTimeout(() => face.classList.add('winking'), 550);
-    setTimeout(() => face.classList.remove('winking'), 900);
-    setTimeout(() => face.classList.add('blinking'), 1250);
-    setTimeout(() => face.classList.remove('blinking'), 1450);
-    setTimeout(hideSplash, 1750);
+  function startParade() {
+    const s = $('splash'); if (!s) return;
+    // Ajustar duracion y escalonado al ancho de pantalla para que los 7 no se
+    // amontonen en vertical (pantalla angosta) ni se separen demasiado en horizontal.
+    const vw = window.innerWidth || 480;
+    const walkers = Array.from(s.querySelectorAll('.parade-walker'));
+    const w0 = walkers[0];
+    const walkerW = (w0 && w0.offsetWidth) || 110;
+    const dur = vw >= 900 ? 3.2 : 2.4; // s para cruzar la pantalla
+    const stagger = Math.min(0.45, Math.max(0.22, (walkerW + 45) / ((vw + 220) / dur)));
+    s.style.setProperty('--walk-dur', dur + 's');
+    walkers.forEach((el, i) => { el.style.animationDelay = (i * stagger).toFixed(3) + 's'; });
+    const lastStart = (walkers.length - 1) * stagger;
+    // "Owen" letra por letra, detras del ULTIMO Owen: cada letra aparece cuando
+    // el ultimo caminante la alcanza (igual que el gallo con su frase).
+    const text = $('parade-text');
+    if (text) {
+      const msg = text.textContent;
+      text.textContent = '';
+      for (let i = 0; i < msg.length; i++) {
+        const sp = document.createElement('span');
+        sp.className = 'parade-letter';
+        sp.style.animationDelay = (lastStart + 1.3 + i * 0.15) + 's'; // respaldo
+        sp.textContent = msg[i];
+        text.appendChild(sp);
+      }
+      requestAnimationFrame(() => {
+        try {
+          const speed = (vw + 220) / dur; // px/s del caminante
+          const spans = text.querySelectorAll('.parade-letter');
+          for (let j = 0; j < spans.length; j++) {
+            const r = spans[j].getBoundingClientRect();
+            const cx = r.left + r.width / 2;
+            const d = lastStart + Math.max(0, (cx + 110) / speed);
+            spans[j].style.animationDelay = d.toFixed(3) + 's';
+          }
+        } catch (e) { /* queda el retraso de respaldo */ }
+      });
+    }
+    // Se quita solo cuando el ultimo Owen ya salio de la pantalla.
+    setTimeout(hideSplash, Math.round((lastStart + dur + 0.5) * 1000));
   }
 
   /* ---------- Musica de fondo (sintetizada, sin mp3, 100% offline) ---------- */
@@ -324,6 +367,149 @@
     b.textContent = musicOn ? '🎵' : '🔇';
     b.classList.toggle('active', musicOn);
     b.title = musicOn ? 'Pausar música de fondo' : 'Poner música de fondo';
+  }
+
+  /* ---------- Gamepad GENERICO (Gamepad API) ---------- */
+  const GAMEPAD_BTN_NAMES = ['A / ✕', 'B / ◯', 'X / □', 'Y / △', 'LB / L1', 'RB / R1', 'LT / L2', 'RT / R2', 'View / Share', 'Menu / START', 'Stick izq.', 'Stick der.', 'D-Pad ↑', 'D-Pad ↓', 'D-Pad ←', 'D-Pad →'];
+  function isSwitchGamepad(gp) { return /switch|joy-con|pro controller/i.test((gp && gp.id) || ''); }
+  function gamepadConfirmIdx(gp) { return isSwitchGamepad(gp) ? 1 : 0; } // Switch: A esta en 1
+  function gamepadBackIdx(gp) { return isSwitchGamepad(gp) ? 0 : 1; }     // Switch: B esta en 0
+  function gamepadPressed(gp, idx) {
+    const b = gp.buttons && gp.buttons[idx];
+    return !!(b && (b.pressed || b.value > 0.5));
+  }
+  function gamepadJustPressed(gp, idx) {
+    return gamepadPressed(gp, idx) && !gamepadPrevButtons[idx];
+  }
+  function vibrateGamepad(gp, ms) {
+    try {
+      const act = gp.vibrationActuator;
+      if (act && act.playEffect) act.playEffect({ duration: ms || 30, weakMagnitude: 0.5, strongMagnitude: 0.5 });
+    } catch (e) { /* Kishi V2 no tiene vibracion: se ignora sin error */ }
+  }
+  function updateGamepadUI(connected, name) {
+    const badge = $('gamepadBadge'); if (badge) badge.hidden = !connected;
+    const hint = $('controlHint');
+    if (hint) hint.innerHTML = connected
+      ? '🎮 Control conectado: ◀ ▶ o palanca = mover &nbsp;•&nbsp; A / ✕ = jugar &nbsp;•&nbsp; X = música &nbsp;•&nbsp; Y = silencio &nbsp;•&nbsp; Mantén START 1.2s para salir del juego'
+      : '← → girar &nbsp;•&nbsp; Enter jugar &nbsp;•&nbsp; Rueda del ratón &nbsp;•&nbsp; Desliza con el dedo &nbsp;•&nbsp; Toca la portada central para jugar';
+    const pb = $('playerBadge'); if (pb) pb.textContent = connected ? 'Mantén START 1.2s para salir' : 'ESC para salir';
+    const st = $('gamepadTestStatus');
+    if (st) st.textContent = connected ? ('Conectado: ' + (name || 'Control estándar')) : 'Sin control conectado. Conecta por Bluetooth o USB / USB-C y pulsa cualquier botón.';
+  }
+  function noteGamepadButton(gp, idx) {
+    const el = $('gamepadTestLast'); if (!el) return;
+    const label = GAMEPAD_BTN_NAMES[idx] || ('Botón ' + idx);
+    el.textContent = 'Último botón: ' + label + (isSwitchGamepad(gp) ? ' (Switch: A/B intercambiados)' : '');
+  }
+  function handleGamepadFrame(gp) {
+    if (!gp) return;
+    const now = performance.now();
+    const playerOpen = $('player') && !$('player').hidden;
+    const splashOpen = $('splash') && !$('splash').hidden;
+    const openModalEl = document.querySelector('.modal:not([hidden])');
+    const confirmIdx = gamepadConfirmIdx(gp);
+    const backIdx = gamepadBackIdx(gp);
+
+    // Para la caja de prueba en Administrar: mostrar cualquier boton que se pulse
+    for (let i = 0; i < (gp.buttons || []).length; i++) {
+      if (gamepadJustPressed(gp, i)) { noteGamepadButton(gp, i); break; }
+    }
+
+    // --- DENTRO DEL JUEGO: el juego recibe el control directo. El launcher SOLO escucha salida segura. ---
+    // No robamos A/B/X/Y/LT/RT porque el juego los usa para jugar. Solo START largo = salir.
+    if (playerOpen) {
+      const startHeld = gamepadPressed(gp, 9);
+      const viewHeld = gamepadPressed(gp, 8);
+      if (startHeld && viewHeld) { gamepadStartHoldStart = 0; closePlayer(); vibrateGamepad(gp, 60); }
+      else if (startHeld) {
+        if (!gamepadStartHoldStart) gamepadStartHoldStart = now;
+        else if (now - gamepadStartHoldStart > 1200) { gamepadStartHoldStart = 0; closePlayer(); vibrateGamepad(gp, 60); }
+      } else gamepadStartHoldStart = 0;
+      gamepadPrevButtons = (gp.buttons || []).map((b) => !!(b && (b.pressed || b.value > 0.5)));
+      gamepadPrevAxes = gp.axes ? Array.from(gp.axes) : [];
+      return;
+    }
+    gamepadStartHoldStart = 0;
+
+    // --- SPLASH: A / START lo cierra ---
+    if (splashOpen) {
+      if (gamepadJustPressed(gp, confirmIdx) || gamepadJustPressed(gp, 9)) { hideSplash(); vibrateGamepad(gp, 25); }
+      gamepadPrevButtons = (gp.buttons || []).map((b) => !!(b && (b.pressed || b.value > 0.5)));
+      gamepadPrevAxes = gp.axes ? Array.from(gp.axes) : [];
+      return;
+    }
+
+    // --- MODAL ABIERTO: B = cerrar modal, no navegar el anillo por accidente ---
+    if (openModalEl) {
+      if (gamepadJustPressed(gp, backIdx)) closeModal(openModalEl.id);
+      gamepadPrevButtons = (gp.buttons || []).map((b) => !!(b && (b.pressed || b.value > 0.5)));
+      gamepadPrevAxes = gp.axes ? Array.from(gp.axes) : [];
+      return;
+    }
+
+    // --- LAUNCHER ---
+    if (!games.length) {
+      // Sin juegos, A abre Administrar (papá) via la puerta, igual que el boton + del estado vacio
+      if (gamepadJustPressed(gp, confirmIdx)) { const b = $('addFirstBtn'); if (b) b.click(); }
+      gamepadPrevButtons = (gp.buttons || []).map((b) => !!(b && (b.pressed || b.value > 0.5)));
+      return;
+    }
+    // No interferir mientras se escribe en un input (ej. titulo del juego)
+    const tag = (document.activeElement && document.activeElement.tagName || '').toLowerCase();
+    const typing = tag === 'input' || tag === 'textarea';
+    if (!typing) {
+      // Direccion: D-Pad, palanca izquierda, LB/RB, y D-Pad como ejes (algunos genericos lo reportan en axes[4]/[5])
+      const axes = gp.axes || [];
+      const stickX = typeof axes[0] === 'number' ? axes[0] : 0;
+      const dpadAxisX = typeof axes[4] === 'number' ? axes[4] : 0;
+      const left = gamepadPressed(gp, 14) || stickX < -0.55 || dpadAxisX < -0.55 || gamepadPressed(gp, 4);
+      const right = gamepadPressed(gp, 15) || stickX > 0.55 || dpadAxisX > 0.55 || gamepadPressed(gp, 5);
+      const leftEdge = gamepadJustPressed(gp, 14) || gamepadJustPressed(gp, 4) || (stickX < -0.55 && !(gamepadPrevAxes[0] < -0.55)) || (dpadAxisX < -0.55 && !(gamepadPrevAxes[4] < -0.55));
+      const rightEdge = gamepadJustPressed(gp, 15) || gamepadJustPressed(gp, 5) || (stickX > 0.55 && !(gamepadPrevAxes[0] > 0.55)) || (dpadAxisX > 0.55 && !(gamepadPrevAxes[4] > 0.55));
+      // Al pulsar: mover 1. Al mantener: repetir cada 200ms (como la rueda del raton)
+      if (leftEdge || rightEdge) {
+        move(leftEdge ? -1 : 1); vibrateGamepad(gp, 20); gamepadLastMoveAt = now;
+      } else if ((left || right) && now - gamepadLastMoveAt > 200) {
+        move(left ? -1 : 1); vibrateGamepad(gp, 15); gamepadLastMoveAt = now;
+      }
+      // Confirmar: A / ✕ (o A de Switch) o START
+      if (gamepadJustPressed(gp, confirmIdx) || gamepadJustPressed(gp, 9)) { playSelected(); vibrateGamepad(gp, 40); }
+      // Extras: X = musica, Y = silencio
+      if (gamepadJustPressed(gp, 2)) { const mb = $('musicBtn'); if (mb) mb.click(); }
+      if (gamepadJustPressed(gp, 3)) { const mut = $('muteBtn'); if (mut) mut.click(); }
+    }
+    gamepadPrevButtons = (gp.buttons || []).map((b) => !!(b && (b.pressed || b.value > 0.5)));
+    gamepadPrevAxes = gp.axes ? Array.from(gp.axes) : [];
+  }
+  function pollGamepad() {
+    try {
+      const gps = (navigator.getGamepads && navigator.getGamepads()) || [];
+      let gp = null;
+      if (gamepadIndex >= 0) gp = gps[gamepadIndex] || null;
+      if (!gp) gp = Array.from(gps).find((g) => !!g) || null;
+      if (gp) {
+        if (gamepadIndex !== gp.index) { gamepadIndex = gp.index; gamepadName = gp.id || ''; updateGamepadUI(true, gamepadName); }
+        handleGamepadFrame(gp);
+      }
+    } catch (e) { /* Gamepad API no disponible en este navegador */ }
+    gamepadRaf = requestAnimationFrame(pollGamepad);
+  }
+  function onGamepadConnected(e) {
+    const gp = e.gamepad;
+    gamepadIndex = gp.index; gamepadName = gp.id || '';
+    gamepadPrevButtons = (gp.buttons || []).map(() => false);
+    gamepadPrevAxes = gp.axes ? Array.from(gp.axes) : [];
+    updateGamepadUI(true, gamepadName);
+    toast('🎮 Control conectado: ' + (gamepadName || 'Control estándar'));
+    playMenu();
+  }
+  function onGamepadDisconnected(e) {
+    if (e.gamepad && e.gamepad.index === gamepadIndex) {
+      gamepadIndex = -1; gamepadName = ''; gamepadPrevButtons = []; gamepadPrevAxes = [];
+      updateGamepadUI(false, '');
+      toast('🎮 Control desconectado');
+    }
   }
 
   /* ---------- Modales genéricos ---------- */
@@ -806,7 +992,7 @@
     // Splash: toca para entrar antes, si no se va solo
     const splashEl = $('splash');
     if (splashEl) splashEl.addEventListener('click', hideSplash);
-    playSplashWink();
+    startParade();
 
     // Editar juego
     $('editCoverInput').addEventListener('change', () => {
@@ -817,6 +1003,17 @@
     });
     $('saveEditBtn').addEventListener('click', saveEdit);
     $('cancelEditBtn').addEventListener('click', () => { closeModal('editModal'); editingGameId = null; });
+
+    // Gamepad GENERICO: conectar / desconectar + loop de lectura
+    window.addEventListener('gamepadconnected', onGamepadConnected);
+    window.addEventListener('gamepaddisconnected', onGamepadDisconnected);
+    // Si el control ya estaba conectado antes de abrir la pagina, detectarlo sin esperar el evento
+    try {
+      const gps0 = (navigator.getGamepads && navigator.getGamepads()) || [];
+      const first = Array.from(gps0).find((g) => !!g);
+      if (first) { gamepadIndex = first.index; gamepadName = first.id || ''; updateGamepadUI(true, gamepadName); }
+    } catch (e) {}
+    if (!gamepadRaf) gamepadRaf = requestAnimationFrame(pollGamepad);
 
     // Primer gesto desbloquea AudioContext (requerido por navegadores) y arranca la musica
     const unlockAndMusic = () => { ensureAudio(); if (musicOn) startBgMusic(); };
